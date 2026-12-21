@@ -101,6 +101,16 @@ html, body {
 }
 .node .cat-chip:hover { transform: scale(1.25); }
 
+/* Точка соединения для перетаскивания стрелки */
+.node .conn-handle {
+  position: absolute; right: -7px; top: 50%; margin-top: -7px;
+  width: 14px; height: 14px; border-radius: 50%;
+  background: #2a3037; border: 2px solid #5b9cff;
+  cursor: crosshair; z-index: 4; pointer-events: auto;
+  transition: transform .1s, background .1s;
+}
+.node .conn-handle:hover { transform: scale(1.25); background: #5b9cff; }
+
 #edgeTemp { position: absolute; pointer-events: none; z-index: 6; }
 
 /* Инструменты */

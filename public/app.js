@@ -95,6 +95,7 @@ function renderNode(layer, b) {
   el.style.height = b.h + 'px';
   el.innerHTML =
     '<span class="cat-chip" data-cat="' + (b.category || '') + '" style="background:' + chipColor(b) + '"></span>' +
+    '<span class="conn-handle" title="Потяните к другому блоку, чтобы соединить"></span>' +
     '<span class="node-text"></span>';
   el.querySelector('.node-text').textContent = b.text || '';
   el.title = b.text || '';
@@ -741,6 +742,68 @@ let panState = null;
 let connectState = null;
 const canvasView = $('#canvasView');
 
+function editNodeText(id) {
+  const el = $(`[data-id="${id}"]`);
+  const t = el && el.querySelector('.node-text');
+  const b = state.graph.blocks[id];
+  if (!el || !t || !b) return;
+  el.contentEditable = 'true';
+  el.classList.add('feedback');
+  t.focus();
+  document.execCommand('selectAll');
+  const commit = () => {
+    el.removeEventListener('blur', commit);
+    el.contentEditable = 'false';
+    el.classList.remove('feedback');
+    b.text = t.textContent;
+    saveGraph();
+  };
+  el.addEventListener('blur', commit, { once: true });
+  t.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); t.blur(); }
+  });
+}
+let connState = null;
+function startConn(sourceId) {
+  connState = { source: sourceId };
+  $('#zoomHint').textContent = 'Отпустите на другом блоке, чтобы соединить';
+}
+function updateTempEdge(ev) {
+  const svg = $('#svgEdges');
+  let line = svg.querySelector('#tempEdge');
+  if (!line) {
+    line = document.createElementNS('http://www.w3.org/2000/svg','line');
+    line.id = 'tempEdge';
+    line.setAttribute('stroke','#8892a0'); line.setAttribute('stroke-width','2');
+    line.setAttribute('stroke-dasharray','5,3'); line.dataset.temp='1';
+    svg.appendChild(line);
+  }
+  const src = state.graph.blocks[connState.source];
+  const w = screenToWorld(ev.clientX, ev.clientY);
+  line.setAttribute('x1', src.x + src.w/2);
+  line.setAttribute('y1', src.y + src.h/2);
+  line.setAttribute('x2', w.x);
+  line.setAttribute('y2', w.y);
+}
+function clearTempEdge() {
+  const line = $('#svgEdges').querySelector('#tempEdge');
+  if (line) line.remove();
+}
+function finishConn(targetId) {
+  if (connState) {
+    const source = connState.source;
+    if (targetId && targetId !== source && state.graph.blocks[source] && state.graph.blocks[targetId]) {
+      const exists = state.graph.edges.some(e => e.source === source && e.target === targetId);
+      if (!exists) state.graph.edges.push({ id: 'e'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), source, target: targetId, category: '' });
+      saveGraph();
+      renderEdges();
+    }
+  }
+  connState = null;
+  clearTempEdge();
+  $('#zoomHint').textContent = 'Колесо — масштаб · Пробел — панорамирование · Delete — удалить';
+}
+
 function createNode(x, y) {
   const id = uid();
   state.graph.blocks[id] = {
@@ -795,6 +858,12 @@ function onMouseDown(ev) {
     openCategoryPicker(ev, target.closest('.node').dataset.id);
     return;
   }
+  if (target.classList.contains('conn-handle')) {
+    ev.preventDefault();
+    selectOnly(null);
+    startConn(target.closest('.node').dataset.id);
+    return;
+  }
   const nodeEl = target.closest('.node');
   if (nodeEl) {
     ev.preventDefault();
@@ -815,7 +884,9 @@ function onMouseDown(ev) {
 }
 
 function onMouseMove(ev) {
-  if (dragState) {
+  if (connState) {
+    updateTempEdge(ev);
+  } else if (dragState) {
     const b = state.graph.blocks[dragState.id];
     if (!b) return;
     const w = screenToWorld(ev.clientX, ev.clientY);
@@ -864,6 +935,10 @@ function growWorld(b) {
 }
 let didPan = false;
 function onMouseUp(ev) {
+  if (connState) {
+    const nodeEl = ev.target.closest ? ev.target.closest('.node') : null;
+    finishConn(nodeEl ? nodeEl.dataset.id : null);
+  }
   if (dragState) {
     if (dragState.moved) saveGraph();
     dragState = null;
@@ -977,7 +1052,10 @@ function initCanvas() {
 
   // перезапись кликов по полотну для пустого фона
   canvasView.addEventListener('dblclick', e => {
-    if (!e.target.closest('.node')) {
+    const nodeEl = e.target.closest('.node');
+    if (nodeEl && !e.target.classList.contains('cat-chip')) {
+      editNodeText(nodeEl.dataset.id);
+    } else if (!nodeEl) {
       const w = screenToWorld(e.clientX, e.clientY);
       createNode(w.x - 75, w.y - 30);
     }
