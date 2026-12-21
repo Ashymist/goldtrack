@@ -15,7 +15,22 @@ YELLOW=$'\033[33m'
 RED=$'\033[31m'
 RESET=$'\033[0m'
 
-SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+  SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  LOCAL_RUN=true
+else
+  # Запуск через `curl | bash` — файлов рядом с скриптом нет.
+  # Скачиваем нужные файлы прямо из репозитория на время установки.
+  LOCAL_RUN=false
+  SRC_DIR="$(mktemp -d)"
+  trap 'rm -rf "$SRC_DIR"' EXIT
+  RAW="https://raw.githubusercontent.com/Ashymist/goldtrack/main"
+  for f in server.js public/index.html public/style.css public/app.js public/favicon.svg; do
+    mkdir -p "$SRC_DIR/$(dirname "$f")"
+    curl -fsSL "$RAW/$f" -o "$SRC_DIR/$f" \
+      || { echo "  Не удалось скачать $f из $RAW" >&2; exit 1; }
+  done
+fi
 
 INSTALL_DIR="${GOLDTRACK_INSTALL_DIR:-$HOME/.local/share/goldtrack}"
 DATA_DIR="${GOLDTRACK_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/goldtrack}"
@@ -161,8 +176,8 @@ ${BOLD}Установка завершена!${RESET}
 (niri). Найти его можно в меню приложений как ${BOLD}goldtrack${RESET}.
 EOF
 
-if command -v xdg-open >/dev/null 2>&1; then
-  read -r -p "Открыть goldtrack сейчас? [y/N] " -n 1 ans
+if command -v xdg-open >/dev/null 2>&1 && [ -t 0 ]; then
+  read -r -p "Открыть goldtrack сейчас? [y/N] " -n 1 ans || true
   echo
   if [[ "$ans" =~ ^[Yy]$ ]]; then
     xdg-open "$URL"
