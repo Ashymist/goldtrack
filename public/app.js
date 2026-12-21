@@ -120,6 +120,22 @@ function rectEdgePoint(cx, cy, w, h, ux, uy) {
   const t = Math.min(t1, t2);
   return { x: cx + ux * t, y: cy + uy * t };
 }
+function segRectIntersect(x1, y1, x2, y2, rx1, ry1, rx2, ry2) {
+  const dx = x2 - x1, dy = y2 - y1;
+  let t0 = 0, t1 = 1;
+  const p = [-dx, dx, -dy, dy];
+  const q = [x1 - rx1, rx2 - x1, y1 - ry1, ry2 - y1];
+  for (let i = 0; i < 4; i++) {
+    if (p[i] === 0) {
+      if (q[i] < 0) return false;
+    } else {
+      const t = q[i] / p[i];
+      if (p[i] < 0) { if (t > t1) return false; if (t > t0) t0 = t; }
+      else { if (t < t0) return false; if (t < t1) t1 = t; }
+    }
+  }
+  return true;
+}
 function renderEdges() {
   const svg = $('#svgEdges');
   svg.setAttribute('width', world.scrollWidth);
@@ -139,7 +155,7 @@ function renderEdges() {
     const sIn = rectEdgePoint(sx, sy, bk.w, bk.h, ux, uy);
     const tIn = rectEdgePoint(tx, ty, tk.w, tk.h, -ux, -uy);
     const color = (e.category && state.categories[e.category]) ? state.categories[e.category].color : '#8892a0';
-    const sel = (selectedEdgeId === e.id) ? ' selected' : '';
+    const sel = selectedEdgeIds.has(e.id) ? ' selected' : '';
     html += `<line class="edge-hit" data-edge-id="${e.id}" x1="${sIn.x}" y1="${sIn.y}" x2="${tIn.x}" y2="${tIn.y}" stroke="transparent" stroke-width="16"/>`;
     html += `<line class="edge-line${sel}" data-edge-id="${e.id}" x1="${sIn.x}" y1="${sIn.y}" x2="${tIn.x}" y2="${tIn.y}" stroke="${color}" stroke-width="${sel ? 3 : 2}" stroke-linecap="round" marker-end="url(#arrow)"/>`;
   });
@@ -753,7 +769,7 @@ let resizeState = null;
 let panState = null;
 let selState = null;
 let connectState = null;
-let selectedEdgeId = null;
+let selectedEdgeIds = new Set();
 const canvasView = $('#canvasView');
 
 function editNodeText(id) {
@@ -854,28 +870,36 @@ function createNode(x, y) {
 }
 
 function selectOnly(id) {
-  selectedEdgeId = null;
+  selectedEdgeIds.clear();
   Object.values(state.graph.blocks).forEach(b => b.selected = (b.id === id));
   renderNodes(); renderEdges();
 }
-function selectEdge(id) {
-  selectedEdgeId = id;
+function selectEdge(id, additive) {
+  if (additive) {
+    if (selectedEdgeIds.has(id)) selectedEdgeIds.delete(id); else selectedEdgeIds.add(id);
+  } else {
+    selectedEdgeIds.clear();
+    selectedEdgeIds.add(id);
+  }
   Object.values(state.graph.blocks).forEach(b => b.selected = false);
   renderNodes(); renderEdges();
 }
 function deleteSelected() {
-  if (selectedEdgeId) {
-    const eid = selectedEdgeId;
-    selectedEdgeId = null;
-    deleteEdge(eid);
-    return;
+  let changed = false;
+  if (selectedEdgeIds.size) {
+    const ids = new Set(selectedEdgeIds);
+    state.graph.edges = state.graph.edges.filter(e => !ids.has(e.id));
+    selectedEdgeIds.clear();
+    changed = true;
   }
   Object.values(state.graph.blocks).forEach(b => {
     if (b.selected) {
       delete state.graph.blocks[b.id];
       state.graph.edges = state.graph.edges.filter(e => e.source !== b.id && e.target !== b.id);
+      changed = true;
     }
   });
+  if (!changed) return;
   saveGraph();
   renderNodes(); renderEdges();
 }
@@ -899,7 +923,7 @@ function onMouseDown(ev) {
   const edgeEl = target.closest ? target.closest('.edge-hit, .edge-line') : null;
   if (edgeEl && edgeEl.dataset.edgeId) {
     ev.preventDefault();
-    selectEdge(edgeEl.dataset.edgeId);
+    selectEdge(edgeEl.dataset.edgeId, ev.shiftKey || ev.ctrlKey || ev.metaKey);
     return;
   }
 
@@ -1033,13 +1057,23 @@ function onMouseUp(ev) {
     selState = null;
     const a = screenToWorld(Math.min(x1, x2), Math.min(y1, y2));
     const b = screenToWorld(Math.max(x1, x2), Math.max(y1, y2));
-    let any = false;
     Object.values(state.graph.blocks).forEach(bl => {
       const hit = bl.x < b.x && bl.x + bl.w > a.x && bl.y < b.y && bl.y + bl.h > a.y;
       bl.selected = hit;
-      if (hit) any = true;
     });
-    if (any) selectedEdgeId = null;
+    selectedEdgeIds.clear();
+    state.graph.edges.forEach(e => {
+      const bk = state.graph.blocks[e.source], tk = state.graph.blocks[e.target];
+      if (!bk || !tk) return;
+      const sx = bk.x + bk.w / 2, sy = bk.y + bk.h / 2;
+      const tx = tk.x + tk.w / 2, ty = tk.y + tk.h / 2;
+      const dx = tx - sx, dy = ty - sy;
+      const len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len, uy = dy / len;
+      const sIn = rectEdgePoint(sx, sy, bk.w, bk.h, ux, uy);
+      const tIn = rectEdgePoint(tx, ty, tk.w, tk.h, -ux, -uy);
+      if (segRectIntersect(sIn.x, sIn.y, tIn.x, tIn.y, a.x, a.y, b.x, b.y)) selectedEdgeIds.add(e.id);
+    });
     renderNodes(); renderEdges();
   }
 }
