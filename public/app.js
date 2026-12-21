@@ -854,7 +854,7 @@ function createNode(x, y) {
 }
 
 function selectOnly(id) {
-  if (id !== null) selectedEdgeId = null;
+  selectedEdgeId = null;
   Object.values(state.graph.blocks).forEach(b => b.selected = (b.id === id));
   renderNodes(); renderEdges();
 }
