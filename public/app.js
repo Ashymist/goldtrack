@@ -163,35 +163,79 @@ function renderCategoryUI() {
   renderCategoryPicker();
   renderCatSelect();
   renderCatLegend();
+  renderCatManager();
+}
+function usedCatIds() {
+  const used = new Set();
+  Object.values(state.graph.blocks || {}).forEach(b => { if (b.category) used.add(b.category); });
+  return used;
+}
+function renderCatManager() {
+  const box = $('#catManager');
+  if (!box) return;
+  box.innerHTML = '';
+  const used = usedCatIds();
+  const entries = Object.entries(state.categories).filter(([id]) => used.has(id));
+  if (!entries.length) {
+    const e = document.createElement('div');
+    e.className = 'cat-empty';
+    e.textContent = 'Нет категорий. Добавьте категорию к блоку на полотне.';
+    box.appendChild(e);
+    return;
+  }
+  entries.forEach(([id, c]) => {
+    const row = document.createElement('div');
+    row.className = 'cat-row';
+    row.innerHTML = `
+      <input type="color" class="cat-color" value="${escapeHtml(c.color)}" title="Цвет">
+      <input type="text" class="cat-name" value="${escapeHtml(c.name)}" title="Название категории">
+      <button class="cat-del" title="Удалить категорию">×</button>`;
+    row.querySelector('.cat-color').addEventListener('input', ev => {
+      state.categories[id].color = ev.target.value;
+      saveCategories();
+      renderCategoryPicker(); renderCatLegend(); renderEdges();
+    });
+    row.querySelector('.cat-name').addEventListener('change', ev => {
+      const v = ev.target.value.trim();
+      if (v) { state.categories[id].name = v; saveCategories(); renderCategoryPicker(); renderCatLegend(); }
+    });
+    row.querySelector('.cat-del').addEventListener('click', () => {
+      delete state.categories[id];
+      Object.values(state.graph.blocks).forEach(b => { if (b.category === id) b.category = ''; });
+      saveCategories(); saveGraph();
+      renderCatManager(); renderCatLegend(); renderCategoryPicker(); renderNodes(); renderEdges();
+    });
+    box.appendChild(row);
+  });
 }
 function renderCategoryPicker() {
-  const p = $('#categoryPicker');
-  p.innerHTML = '';
+  const list = $('#catBarList');
+  list.innerHTML = '';
   Object.entries(state.categories).forEach(([id, c]) => {
     const it = document.createElement('div');
     it.className = 'pick-item';
     it.dataset.cat = id;
+    if (pickTarget && state.graph.blocks[pickTarget]?.category === id) it.classList.add('active');
     it.innerHTML = `<span class="pick-swatch" style="background:${c.color}"></span><span>${escapeHtml(c.name)}</span>`;
     it.addEventListener('click', e => { e.stopPropagation(); assignCategory(id); });
-    p.appendChild(it);
+    list.appendChild(it);
   });
-  const rm = document.createElement('div');
-  rm.className = 'pick-item';
-  rm.innerHTML = '<span class="pick-remove">✕ Без категории</span>';
-  rm.addEventListener('click', e => { e.stopPropagation(); assignCategory(''); });
-  p.appendChild(rm);
+  if (!Object.keys(state.categories).length) {
+    const empty = document.createElement('div');
+    empty.className = 'catbar-empty';
+    empty.textContent = 'Нет категорий — добавьте первую.';
+    list.appendChild(empty);
+  }
 }
 let pickTarget = null;
 function openCategoryPicker(ev, nodeId) {
   pickTarget = nodeId;
-  const p = $('#categoryPicker');
-  p.classList.remove('hidden');
-  const r = p.getBoundingClientRect();
-  let x = ev.clientX, y = ev.clientY;
-  if (x + r.width > window.innerWidth) x = ev.clientX - r.width;
-  if (y + r.height > window.innerHeight) y = ev.clientY - r.height;
-  p.style.left = x + 'px';
-  p.style.top = y + 'px';
+  renderCategoryPicker();
+  $('#catBar').classList.remove('hidden');
+}
+function closeCategoryPicker() {
+  $('#catBar').classList.add('hidden');
+  pickTarget = null;
 }
 function assignCategory(id) {
   const b = state.graph.blocks[pickTarget];
@@ -199,7 +243,23 @@ function assignCategory(id) {
   // переключение: повторный клик снимает
   b.category = (b.category === id) ? '' : id;
   saveGraph();
-  setTimeout(() => $('#categoryPicker').classList.add('hidden'), 0);
+  renderNodes(); renderEdges();
+  renderCategoryPicker();
+}
+async function addCategory() {
+  const name = prompt('Название новой категории:');
+  if (!name || !name.trim()) return;
+  const id = 'cat' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  // палитра цветов по порядку
+  const palette = ['#2fb344','#e8590c','#339af0','#f03e3e','#d6336c','#7048e8','#1098ad','#f59f00'];
+  const color = palette[Object.keys(state.categories).length % palette.length];
+  state.categories[id] = { name: name.trim(), color };
+  await saveCategories();
+  renderCategoryPicker();
+  renderCatLegend();
+}
+async function saveCategories() {
+  await api('categories', { method: 'PUT', body: JSON.stringify(state.categories) }).catch(e => console.error('save cat', e));
 }
 function renderCatSelect() {
   const sel = $('#catSelect');
@@ -278,6 +338,12 @@ function buildHeatmap(year) {
   cols.forEach((wk, ci) => {
     const colDiv = document.createElement('div');
     colDiv.className = 'heatmap-col';
+    // отступ между месяцами: первая неделя, месяц которой отличается от предыдущей колонки
+    if (ci > 0) {
+      const prevMonth = cols[ci - 1][0].date.getMonth();
+      const curMonth = wk[0].date.getMonth();
+      if (curMonth !== prevMonth) colDiv.classList.add('month-gap');
+    }
     // месячная подпись
     wk.forEach(cell => {
       const el = document.createElement('div');
@@ -318,10 +384,9 @@ function buildHeatmap(year) {
 }
 function renderLegend() {
   const l = $('#legend');
-  l.innerHTML = 'Меньше&nbsp;';
+  l.innerHTML = '';
   const gs = ['#21262d','#2ea043','#238636','#1a7f37','#177245'];
   gs.forEach(c => { l.insertAdjacentHTML('beforeend', `<span class="lsq" style="background:${c}"></span>`); });
-  l.insertAdjacentHTML('beforeend', '&nbsp;Больше');
 }
 
 const tip = (() => {
@@ -621,8 +686,11 @@ function onMouseMove(ev) {
     cam.y = panState.oy + (ev.clientY - panState.startY);
     cssWorld(); drawGrid();
     const s = $('#selBox');
-    const sx = Math.min(panState.sx, ev.clientX), sy = Math.min(panState.sy, ev.clientY);
-    const ww = Math.abs(ev.clientX - panState.sx), wh = Math.abs(ev.clientY - panState.sy);
+    const srect = canvasView.getBoundingClientRect();
+    const px1 = panState.sx - srect.left, py1 = panState.sy - srect.top;
+    const px2 = ev.clientX - srect.left, py2 = ev.clientY - srect.top;
+    const sx = Math.min(px1, px2), sy = Math.min(py1, py2);
+    const ww = Math.abs(px2 - px1), wh = Math.abs(py2 - py1);
     s.style.display = 'block';
     s.style.left = sx + 'px'; s.style.top = sy + 'px';
     s.style.width = ww + 'px'; s.style.height = wh + 'px';
@@ -741,10 +809,10 @@ function initCanvas() {
     else if (e.code === 'Space') { e.preventDefault(); }
   });
 
-  // скрыть пикер при клике вне
+  // скрыть сайдбар категорий при клике вне
   document.addEventListener('click', e => {
-    if (!e.target.closest('#categoryPicker') && !e.target.classList.contains('cat-chip')) {
-      $('#categoryPicker').classList.add('hidden');
+    if (!e.target.closest('#catBar') && !e.target.classList.contains('cat-chip')) {
+      closeCategoryPicker();
     }
     if (e.target.classList.contains('modal-back')) {
       e.target.closest('.modal').classList.add('hidden');
@@ -753,6 +821,9 @@ function initCanvas() {
       $('#' + e.target.dataset.close + 'Modal')?.classList.add('hidden');
     }
   });
+  $('#catBarClose').addEventListener('click', e => { e.stopPropagation(); closeCategoryPicker(); });
+  $('#addCategoryBtn').addEventListener('click', e => { e.stopPropagation(); addCategory(); });
+  $('#catbarNone').addEventListener('click', e => { e.stopPropagation(); assignCategory(''); });
 
   // перезапись кликов по полотну для пустого фона
   canvasView.addEventListener('dblclick', e => {
@@ -776,7 +847,7 @@ function showView(v) {
   $('#tools').classList.toggle('hidden', v !== 'canvas');
   $('#canvasView').classList.toggle('full', v !== 'canvas');
   if (v === 'canvas') { cssWorld(); drawGrid(); }
-  if (v === 'profile') refreshStats();
+  if (v === 'profile') { refreshStats(); renderCatManager(); }
 }
 $('#avatarBtn').addEventListener('click', () => showView('profile'));
 $('#avatarBtn').title = 'Профиль и прогресс';
@@ -841,7 +912,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     $('#addModal').classList.add('hidden');
     $('#detailModal').classList.add('hidden');
-    $('#categoryPicker').classList.add('hidden');
+    closeCategoryPicker();
   }
 });
 

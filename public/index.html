@@ -26,8 +26,8 @@
     <div id="world">
       <div id="blocksLayer"></div>
       <svg id="svgEdges"></svg>
-      <div id="selBox"></div>
     </div>
+    <div id="selBox"></div>
     <div id="zoomHint">Колесо — масштаб · Пробел — панорамирование · Delete — удалить</div>
     <div id="edgeTemp"></div>
   </section>
@@ -65,6 +65,13 @@
 
         <div class="card">
           <div class="card-head">
+            <div class="card-title">Категории</div>
+          </div>
+          <div id="catManager" class="cat-manager"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
             <div class="card-title">Недавняя активность</div>
           </div>
           <div id="recentList" class="recent-list"></div>
@@ -81,7 +88,19 @@
   <button id="toolConnect" class="tool" title="Соединить (C)">→</button>
   <button id="toolDelete" class="tool" title="Удалить (Del)">×</button>
 </div>
-<div id="categoryPicker" class="picker hidden"></div>
+
+<!-- Сайдбар категорий -->
+<aside id="catBar" class="catbar hidden">
+  <div class="catbar-head">
+    <span>Категории</span>
+    <button id="catBarClose" class="catbar-close" title="Закрыть">×</button>
+  </div>
+  <button id="addCategoryBtn" class="catbar-add">+ Добавить категорию</button>
+  <div id="catBarList" class="catbar-list"></div>
+  <div class="catbar-foot">
+    <div class="pick-item" id="catbarNone">✕ Без категории</div>
+  </div>
+</aside>
 
 <!-- Модалка деталей записи -->
 <div id="detailModal" class="modal hidden">

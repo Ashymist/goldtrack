@@ -31,12 +31,7 @@ function defaultData() {
       edges: [],
       nextId: 100
     },
-    categories: {
-      only: { name: 'Обучение', color: '#2fb344' },
-      practice: { name: 'Практика', color: '#e8590c' },
-      project: { name: 'Проект', color: '#339af0' },
-      soft: { name: 'Софт-скиллы', color: '#f03e3e' }
-    },
+    categories: {},
     progress: []
   };
 }
