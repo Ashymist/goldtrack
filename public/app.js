@@ -130,7 +130,9 @@ function renderEdges() {
     const sIn = rectEdgePoint(sx, sy, bk.w, bk.h, ux, uy);
     const tIn = rectEdgePoint(tx, ty, tk.w, tk.h, -ux, -uy);
     const color = (e.category && state.categories[e.category]) ? state.categories[e.category].color : '#8892a0';
-    html += `<line x1="${sIn.x}" y1="${sIn.y}" x2="${tIn.x}" y2="${tIn.y}" stroke="${color}" stroke-width="2" stroke-linecap="round" marker-end="url(#arrow)"/>`;
+    const sel = (selectedEdgeId === e.id) ? ' selected' : '';
+    html += `<line class="edge-hit" data-edge-id="${e.id}" x1="${sIn.x}" y1="${sIn.y}" x2="${tIn.x}" y2="${tIn.y}" stroke="transparent" stroke-width="16"/>`;
+    html += `<line class="edge-line${sel}" data-edge-id="${e.id}" x1="${sIn.x}" y1="${sIn.y}" x2="${tIn.x}" y2="${tIn.y}" stroke="${color}" stroke-width="${sel ? 3 : 2}" stroke-linecap="round" marker-end="url(#arrow)"/>`;
   });
   // если в DOM ещё нет <defs>, создать их
   const oldDefs = svg.querySelector('defs');
@@ -740,6 +742,7 @@ function refreshStats() {
 let dragState = null;
 let panState = null;
 let connectState = null;
+let selectedEdgeId = null;
 const canvasView = $('#canvasView');
 
 function editNodeText(id) {
@@ -840,10 +843,22 @@ function createNode(x, y) {
 }
 
 function selectOnly(id) {
+  if (id !== null) selectedEdgeId = null;
   Object.values(state.graph.blocks).forEach(b => b.selected = (b.id === id));
   renderNodes(); renderEdges();
 }
+function selectEdge(id) {
+  selectedEdgeId = id;
+  Object.values(state.graph.blocks).forEach(b => b.selected = false);
+  renderNodes(); renderEdges();
+}
 function deleteSelected() {
+  if (selectedEdgeId) {
+    const eid = selectedEdgeId;
+    selectedEdgeId = null;
+    deleteEdge(eid);
+    return;
+  }
   Object.values(state.graph.blocks).forEach(b => {
     if (b.selected) {
       delete state.graph.blocks[b.id];
@@ -861,6 +876,13 @@ function deleteEdge(id) {
 
 function onMouseDown(ev) {
   const target = ev.target;
+
+  const edgeEl = target.closest ? target.closest('.edge-hit, .edge-line') : null;
+  if (edgeEl && edgeEl.dataset.edgeId) {
+    ev.preventDefault();
+    selectEdge(edgeEl.dataset.edgeId);
+    return;
+  }
 
   if (target.classList.contains('cat-chip')) {
     ev.preventDefault();
