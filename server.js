@@ -148,6 +148,15 @@ const server = http.createServer(async (req, res) => {
         scheduleSave();
         return sendJSON(res, 200, item);
       }
+      if (pathname.startsWith('/api/progress/') && req.method === 'PUT') {
+        const id = pathname.slice('/api/progress/'.length);
+        const body = JSON.parse(await readBody(req, 60 * 1024 * 1024));
+        const idx = DATA.progress.findIndex(p => p.id === id);
+        if (idx === -1) return sendJSON(res, 404, { error: 'Not found' });
+        DATA.progress[idx] = Object.assign({}, DATA.progress[idx], body, { id });
+        scheduleSave();
+        return sendJSON(res, 200, DATA.progress[idx]);
+      }
       if (pathname.startsWith('/api/progress/') && req.method === 'DELETE') {
         const id = pathname.slice('/api/progress/'.length);
         DATA.progress = DATA.progress.filter(p => p.id !== id);

@@ -74,6 +74,10 @@ function drawGrid() {
 }
 
 // ---------- Рендер полотна ----------
+function chipColor(b) {
+  if (b.category && state.categories[b.category]) return state.categories[b.category].color;
+  return '#3a4250';
+}
 function renderNodes() {
   const layer = $('#blocksLayer');
   layer.innerHTML = '';
@@ -90,7 +94,7 @@ function renderNode(layer, b) {
   el.style.width = b.w + 'px';
   el.style.height = b.h + 'px';
   el.innerHTML =
-    '<span class="cat-chip" data-cat="' + (b.category || '') + '" style="background:' + hexA(b.color || '#9aa4af', 1) + '"></span>' +
+    '<span class="cat-chip" data-cat="' + (b.category || '') + '" style="background:' + chipColor(b) + '"></span>' +
     '<span class="node-text"></span>';
   el.querySelector('.node-text').textContent = b.text || '';
   el.title = b.text || '';
@@ -165,21 +169,15 @@ function renderCategoryUI() {
   renderCatLegend();
   renderCatManager();
 }
-function usedCatIds() {
-  const used = new Set();
-  Object.values(state.graph.blocks || {}).forEach(b => { if (b.category) used.add(b.category); });
-  return used;
-}
 function renderCatManager() {
   const box = $('#catManager');
   if (!box) return;
   box.innerHTML = '';
-  const used = usedCatIds();
-  const entries = Object.entries(state.categories).filter(([id]) => used.has(id));
+  const entries = Object.entries(state.categories);
   if (!entries.length) {
     const e = document.createElement('div');
     e.className = 'cat-empty';
-    e.textContent = 'Нет категорий. Добавьте категорию к блоку на полотне.';
+    e.textContent = 'Нет категорий. Добавьте категорию на полотне.';
     box.appendChild(e);
     return;
   }
@@ -246,18 +244,42 @@ function assignCategory(id) {
   renderNodes(); renderEdges();
   renderCategoryPicker();
 }
-async function addCategory() {
-  const name = prompt('Название новой категории:');
-  if (!name || !name.trim()) return;
+let catAddColor = '#2fb344';
+const CAT_PALETTE = ['#2fb344','#e8590c','#339af0','#f03e3e','#d6336c','#7048e8','#1098ad','#f59f00'];
+function renderCatAddPalette() {
+  const box = $('#catAddPalette');
+  box.innerHTML = '';
+  CAT_PALETTE.forEach(c => {
+    const sw = document.createElement('div');
+    sw.className = 'cp' + (c === catAddColor ? ' sel' : '');
+    sw.style.background = c;
+    sw.addEventListener('click', () => {
+      catAddColor = c;
+      renderCatAddPalette();
+    });
+    box.appendChild(sw);
+  });
+}
+function openCatAddModal() {
+  $('#catAddName').value = '';
+  catAddColor = CAT_PALETTE[Object.keys(state.categories).length % CAT_PALETTE.length];
+  renderCatAddPalette();
+  $('#catAddModal').classList.remove('hidden');
+  setTimeout(() => $('#catAddName').focus(), 50);
+}
+function closeCatAddModal() { $('#catAddModal').classList.add('hidden'); }
+function confirmCatAdd() {
+  const name = $('#catAddName').value.trim();
+  if (!name) { $('#catAddName').focus(); return; }
   const id = 'cat' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  // палитра цветов по порядку
-  const palette = ['#2fb344','#e8590c','#339af0','#f03e3e','#d6336c','#7048e8','#1098ad','#f59f00'];
-  const color = palette[Object.keys(state.categories).length % palette.length];
-  state.categories[id] = { name: name.trim(), color };
-  await saveCategories();
+  state.categories[id] = { name, color: catAddColor };
+  saveCategories();
   renderCategoryPicker();
   renderCatLegend();
+  renderCatManager();
+  closeCatAddModal();
 }
+function addCategory() { openCatAddModal(); }
 async function saveCategories() {
   await api('categories', { method: 'PUT', body: JSON.stringify(state.categories) }).catch(e => console.error('save cat', e));
 }
@@ -333,62 +355,58 @@ function buildHeatmap(year) {
     }
   });
 
+  // группы колонок по месяцам
+  const monthGroups = [];
+  cols.forEach((wk, ci) => {
+    const monthIdx = wk[Math.min(1, wk.length - 1)].date.getMonth();
+    let last = monthGroups[monthGroups.length - 1];
+    if (!last || last.month !== monthIdx) {
+      last = { month: monthIdx, cols: [] };
+      monthGroups.push(last);
+    }
+    last.cols.push(ci);
+  });
+
   const grid = document.createElement('div');
   grid.className = 'heatmap-grid';
-  cols.forEach((wk, ci) => {
-    const colDiv = document.createElement('div');
-    colDiv.className = 'heatmap-col';
-    // отступ между месяцами: первая неделя, месяц которой отличается от предыдущей колонки
-    if (ci > 0) {
-      const prevMonth = cols[ci - 1][0].date.getMonth();
-      const curMonth = wk[0].date.getMonth();
-      if (curMonth !== prevMonth) colDiv.classList.add('month-gap');
-    }
-    // месячная подпись
-    wk.forEach(cell => {
-      const el = document.createElement('div');
-      const items = byDay.get(cell.k);
-      el.className = 'heatmap-day day-empty';
-      if (items && items.length) {
-        // цвет категории первой записи
-        const cat = state.categories[items[0].category];
-        el.style.background = cat ? cat.color : '#3fb950';
-        el.style.opacity = Math.min(1, 0.35 + items.length * 0.45);
-        el.dataset.active = '1';
-      }
-      // для дней вне текущего года — сделать светлее
-      if (cell.date.getFullYear() !== year) el.classList.add('out-year');
-      el.dataset.k = cell.k;
-      el.addEventListener('mouseenter', ev => showHeatTip(ev, items || []));
-      el.addEventListener('mousemove', ev => moveHeatTip(ev));
-      el.addEventListener('mouseleave', hideHeatTip);
-      el.addEventListener('click', () => openDetail(items || []));
-      colDiv.appendChild(el);
+  monthGroups.forEach(mg => {
+    const monthBlock = document.createElement('div');
+    monthBlock.className = 'heatmap-month';
+    const label = document.createElement('div');
+    label.className = 'month-label';
+    label.textContent = new Date(year, mg.month, 1).toLocaleDateString('ru-RU', { month: 'short' });
+    monthBlock.appendChild(label);
+    const colsWrap = document.createElement('div');
+    colsWrap.className = 'heatmap-monthcols';
+    mg.cols.forEach(ci => {
+      const wk = cols[ci];
+      const colDiv = document.createElement('div');
+      colDiv.className = 'heatmap-col';
+      wk.forEach(cell => {
+        const el = document.createElement('div');
+        const items = byDay.get(cell.k);
+        el.className = 'heatmap-day day-empty';
+        if (items && items.length) {
+          const cat = state.categories[items[0].category];
+          el.style.background = cat ? cat.color : '#3fb950';
+          el.style.opacity = Math.min(1, 0.35 + items.length * 0.45);
+          el.dataset.active = '1';
+        }
+        if (cell.date.getFullYear() !== year) el.classList.add('out-year');
+        el.dataset.k = cell.k;
+        el.addEventListener('mouseenter', ev => showHeatTip(ev, items || [], cell.date));
+        el.addEventListener('mousemove', ev => moveHeatTip(ev));
+        el.addEventListener('mouseleave', hideHeatTip);
+        el.addEventListener('click', () => openDetail(items || []));
+        colDiv.appendChild(el);
+      });
+      colsWrap.appendChild(colDiv);
     });
-    grid.appendChild(colDiv);
+    monthBlock.appendChild(colsWrap);
+    grid.appendChild(monthBlock);
   });
   container.appendChild(grid);
-
-  // подписи месяцев
-  const ms = document.createElement('div');
-  ms.className = 'month-scale';
-  const months = [];
-  for (let m = 0; m < 12; m++) months.push(m);
-  ms.innerHTML = months.map((m, i) => {
-    const mon = new Date(year, m, 1);
-    if (i % 2 === 0) return `<span>${mon.toLocaleDateString('ru-RU', { month: 'short' })}</span>`;
-    return '';
-  }).join('');
-  container.appendChild(ms);
-  renderLegend();
 }
-function renderLegend() {
-  const l = $('#legend');
-  l.innerHTML = '';
-  const gs = ['#21262d','#2ea043','#238636','#1a7f37','#177245'];
-  gs.forEach(c => { l.insertAdjacentHTML('beforeend', `<span class="lsq" style="background:${c}"></span>`); });
-}
-
 const tip = (() => {
   const el = document.createElement('div');
   el.className = 'heat-tip';
@@ -396,19 +414,47 @@ const tip = (() => {
   document.body.appendChild(el);
   return el;
 })();
-function showHeatTip(ev, items) {
+function showHeatTip(ev, items, onDate) {
   if (!items || !items.length) { hideHeatTip(); return; }
-  const first = items[0];
-  const cat = state.categories[first.category];
   tip.innerHTML = '';
-  const catRow = document.createElement('div');
-  catRow.className = 'tt-cat';
-  catRow.innerHTML = `<span class="sw" style="background:${cat ? cat.color : '#3fb950'}"></span>${escapeHtml(cat ? cat.name : 'Без категории')}`;
-  const body = document.createElement('div');
-  body.className = 'tt-body';
-  body.textContent = items.map(x => stripHtml(x.text)).join(' · ');
-  tip.appendChild(catRow);
-  tip.appendChild(body);
+  const dateRow = document.createElement('div');
+  dateRow.className = 'tt-date';
+  dateRow.textContent = onDate ? fmtShort(onDate) : '';
+  tip.appendChild(dateRow);
+  // группы по категориям
+  const byCat = new Map();
+  items.forEach(p => {
+    const k = p.category || '';
+    if (!byCat.has(k)) byCat.set(k, []);
+    byCat.get(k).push(p);
+  });
+  if (byCat.size === 1) {
+    const only = items[0];
+    const cat = state.categories[only.category];
+    const row = document.createElement('div');
+    row.className = 'tt-cat';
+    row.innerHTML = `<span class="sw" style="background:${cat ? cat.color : '#3fb950'}"></span>${escapeHtml(cat ? cat.name : 'Без категории')}`;
+    tip.appendChild(row);
+    const body = document.createElement('div');
+    body.className = 'tt-body';
+    body.textContent = items.map(x => stripHtml(x.text)).join(' · ');
+    tip.appendChild(body);
+  } else {
+    const head = document.createElement('div');
+    head.className = 'tt-cat';
+    head.textContent = items.length + ' записей по ' + byCat.size + ' категориям:';
+    tip.appendChild(head);
+    const list = document.createElement('div');
+    list.className = 'tt-body';
+    [...byCat.entries()].forEach(([k, listItems]) => {
+      const cat = state.categories[k];
+      const li = document.createElement('div');
+      li.className = 'tt-catrow';
+      li.innerHTML = `<span class="sw" style="background:${cat ? cat.color : '#3fb950'}"></span><span>${escapeHtml(cat ? cat.name : 'Без категории')}</span><span class="tt-count">${listItems.length}</span>`;
+      list.appendChild(li);
+    });
+    tip.appendChild(list);
+  }
   tip.style.display = 'block';
   positionTip(ev);
 }
@@ -420,23 +466,78 @@ function positionTip(ev) {
 function hideHeatTip() { tip.style.display = 'none'; }
 
 // ---------- Детали записи ----------
-function openDetail(items) {
-  if (!items || !items.length) return;
-  const first = items[0];
-  const cat = state.categories[first.category];
+function renderSingleDetail(p) {
+  const cat = state.categories[p.category];
   const chip = $('#detailChip');
   chip.style.background = (cat ? cat.color : '#3fb950') + '22';
   chip.innerHTML = `<span style="width:10px;height:10px;border-radius:3px;background:${cat ? cat.color : '#3fb950'};display:inline-block"></span> ${escapeHtml(cat ? cat.name : 'Без категории')}`;
-  $('#detailDate').textContent = fmtShort(first.date)+ ` · ${items.length} запис.`;
-  // объединить все записи дня
+  $('#detailDate').textContent = fmtShort(p.date) + ' · ' + fmtShort(p.date);
+  const body = $('#detailBody');
+  body.innerHTML = '';
+  const content = document.createElement('div');
+  content.innerHTML = p.rendered || escapeHtml(p.text || '');
+  content.style.cssText = 'margin-bottom:14px';
+  body.appendChild(content);
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+  const editBtn = document.createElement('button');
+  editBtn.className = 'ghost-btn';
+  editBtn.textContent = 'Редактировать';
+  editBtn.style.width = 'auto';
+  editBtn.addEventListener('click', () => openEditProgress(p.id));
+  const delBtn = document.createElement('button');
+  delBtn.className = 'ghost-btn';
+  delBtn.textContent = 'Удалить';
+  delBtn.style.width = 'auto';
+  delBtn.style.color = '#f03e3e';
+  delBtn.style.borderColor = 'rgba(240,62,62,0.4)';
+  delBtn.addEventListener('click', () => {
+    deleteProgress(p.id);
+    $('#detailModal').classList.add('hidden');
+  });
+  actions.appendChild(editBtn);
+  actions.appendChild(delBtn);
+  body.appendChild(actions);
+  $('#detailModal').classList.remove('hidden');
+}
+function openDetail(items) {
+  if (!items || !items.length) return;
+  const first = items[0];
+  if (items.length === 1) { renderSingleDetail(first); return; }
+  const chip = $('#detailChip');
+  chip.innerHTML = `<span style="width:10px;height:10px;border-radius:3px;background:#8b949e;display:inline-block"></span> ${fmtShort(first.date)}`;
+  chip.style.background = '#21262d';
+  $('#detailDate').textContent = items.length + ' записей за ' + fmtShort(first.date);
   const body = $('#detailBody');
   body.innerHTML = '';
   items.forEach(p => {
-    const div = document.createElement('div');
-    div.innerHTML = p.rendered || escapeHtml(p.text || '');
-    body.appendChild(div);
+    const cat = state.categories[p.category];
+    const row = document.createElement('div');
+    row.className = 'detail-prog-row';
+    row.innerHTML = `<span class="sw" style="background:${cat ? cat.color : '#3fb950'}"></span><div class="detail-prog-main"><div class="detail-prog-title">${escapeHtml(stripHtml(p.text) || '(без описания)')}</div><div class="detail-prog-cat">${escapeHtml(cat ? cat.name : 'Без категории')}</div></div>`;
+    row.addEventListener('click', () => renderSingleDetail(p));
+    body.appendChild(row);
   });
   $('#detailModal').classList.remove('hidden');
+}
+let editProgressId = null;
+function openEditProgress(id) {
+  editProgressId = id;
+  const p = state.progress.find(x => x.id === id);
+  if (!p) return;
+  openAddModal();
+  $('#addModalTitle').textContent = 'Редактировать прогресс';
+  $('#confirmAdd').textContent = 'Сохранить';
+  // выбрать категорию
+  $$('.cat-option', $('#catSelect')).forEach(o => {
+    if (o.dataset.id === p.category) { o.classList.add('active'); $('#catSelect').dataset.chosen = p.category; }
+  });
+  $('#editor').innerHTML = p.rendered || escapeHtml(p.text || '');
+}
+function resetAddModal() {
+  editProgressId = null;
+  $('#addModalTitle').textContent = 'Новый прогресс';
+  $('#confirmAdd').textContent = 'Сохранить';
 }
 
 // ---------- Недавняя активность ----------
@@ -491,6 +592,12 @@ async function addProgress(item) {
 async function deleteProgress(id) {
   state.progress = state.progress.filter(x => x.id !== id);
   await api('progress/' + id, { method: 'DELETE' }).catch(() => {});
+  refreshStats();
+}
+async function updateProgress(id, item) {
+  const p = await api('progress/' + id, { method: 'PUT', body: JSON.stringify(item) });
+  const idx = state.progress.findIndex(x => x.id === id);
+  if (idx >= 0) state.progress[idx] = p;
   refreshStats();
 }
 
@@ -824,6 +931,12 @@ function initCanvas() {
   $('#catBarClose').addEventListener('click', e => { e.stopPropagation(); closeCategoryPicker(); });
   $('#addCategoryBtn').addEventListener('click', e => { e.stopPropagation(); addCategory(); });
   $('#catbarNone').addEventListener('click', e => { e.stopPropagation(); assignCategory(''); });
+  $('#catAddOk').addEventListener('click', e => { e.stopPropagation(); confirmCatAdd(); });
+  $('#catAddCancel').addEventListener('click', e => { e.stopPropagation(); closeCatAddModal(); });
+  $('#catAddName').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); confirmCatAdd(); }
+    if (e.key === 'Escape') { e.stopPropagation(); closeCatAddModal(); }
+  });
 
   // перезапись кликов по полотну для пустого фона
   canvasView.addEventListener('dblclick', e => {
@@ -860,6 +973,7 @@ $('#cancelAdd').addEventListener('click', closeAddModal);
 $('#editor').nextElementSibling; // noop
 
 function openAddModal() {
+  resetAddModal();
   renderCatSelect();
   $('#editor').innerHTML = '';
   $('#addModal').classList.remove('hidden');
@@ -872,13 +986,28 @@ function submitProgress() {
     alert('Опишите, что было сделано');
     return;
   }
-  const item = {
-    date: new Date().toISOString(),
-    category: cat,
-    text: $('#editor').innerText.trim(),
-    rendered: $('#editor').innerHTML
-  };
-  addProgress(item).then(() => closeAddModal());
+  if (editProgressId) {
+    const existing = state.progress.find(x => x.id === editProgressId);
+    const item = {
+      category: cat,
+      text: $('#editor').innerText.trim(),
+      rendered: $('#editor').innerHTML
+    };
+    updateProgress(editProgressId, item).then(() => {
+      closeAddModal();
+      resetAddModal();
+      const p = state.progress.find(x => x.id === editProgressId);
+      if (p) renderSingleDetail(p);
+    });
+  } else {
+    const item = {
+      date: new Date().toISOString(),
+      category: cat,
+      text: $('#editor').innerText.trim(),
+      rendered: $('#editor').innerHTML
+    };
+    addProgress(item).then(() => closeAddModal());
+  }
 }
 
 // ---------- Аватар ----------
@@ -912,6 +1041,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     $('#addModal').classList.add('hidden');
     $('#detailModal').classList.add('hidden');
+    $('#catAddModal').classList.add('hidden');
     closeCategoryPicker();
   }
 });

@@ -160,6 +160,22 @@ html, body {
 }
 .catbar-foot .pick-item:hover { background: #242b33; color: var(--text); }
 
+/* Модалка создания категории */
+.catadd-card { width: 380px; }
+.catadd-name {
+  width: 100%; background: var(--panel-2); color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px;
+  padding: 9px 12px; font-size: 14px; outline: none;
+}
+.catadd-name:focus { border-color: var(--accent); }
+.catadd-palette { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.catadd-palette .cp {
+  width: 26px; height: 26px; border-radius: 8px; cursor: pointer;
+  border: 2px solid transparent; transition: transform .1s;
+}
+.catadd-palette .cp:hover { transform: scale(1.12); }
+.catadd-palette .cp.sel { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,0.25); }
+
 /* ===== Профиль ===== */
 #profileView { overflow: auto; background: var(--bg); }
 .profile-shell {
@@ -204,18 +220,17 @@ html, body {
 
 /* Тепловая карта */
 .heatmap { overflow-x: auto; padding-bottom: 6px; }
-.heatmap-grid { display: flex; gap: 3px; }
+.heatmap-grid { display: flex; gap: 10px; align-items: flex-start; }
+.heatmap-month { display: flex; flex-direction: column; gap: 3px; }
+.heatmap-month .month-label { color: #8b949e; font-size: 11px; padding-left: 1px; }
+.heatmap-monthcols { display: flex; gap: 3px; }
 .heatmap-col { display: grid; gap: 2px; }
-.heatmap-col.month-gap { margin-left: 8px; }
 .heatmap-day {
   width: 13px; height: 13px; border-radius: 2px; background: var(--line);
   position: relative; cursor: pointer;
 }
 .heatmap-day:hover { outline: 1px solid #fff; }
 .day-empty { background: #21262d; }
-.month-scale { display: flex; justify-content: space-between; color: #59636c; font-size: 11px; margin: 4px 2px 0; max-width: 100%; }
-.legend { display: flex; justify-content: flex-end; align-items: center; gap: 4px; color: var(--muted); font-size: 11px; margin-top: 8px; }
-.legend .lsq { width: 11px; height: 11px; border-radius: 2px; }
 
 /* Категории-легенда цветов */
 .cat-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
@@ -323,6 +338,18 @@ html, body {
 .detail-body img { max-width: 100%; border-radius: 8px; margin: 6px 0; }
 .detail-body a { color: #58a6ff; }
 
+/* Список записей дня */
+.detail-prog-row {
+  display: flex; align-items: center; gap: 10px; padding: 10px 8px;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 9px;
+  cursor: pointer; margin-bottom: 8px;
+}
+.detail-prog-row:hover { border-color: #3a4250; }
+.detail-prog-row .sw { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.detail-prog-main { flex: 1; min-width: 0; }
+.detail-prog-title { font-size: 13.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.detail-prog-cat { font-size: 11px; color: var(--muted); }
+
 /* Тултип над квадратиком */
 .heat-tip {
   position: fixed; z-index: 200; background: #242b33; border: 1px solid #3a4250;
@@ -331,6 +358,7 @@ html, body {
 }
 .heat-tip .tt-cat { display: flex; align-items: center; gap: 6px; font-weight: 700; margin-bottom: 4px; }
 .heat-tip .tt-cat .sw { width: 9px; height: 9px; border-radius: 2px; }
+.heat-tip .tt-date { color: #8b949e; font-size: 11px; margin-bottom: 3px; }
 .heat-tip .tt-body { color: var(--muted); max-height: 120px; overflow: hidden; }
 
 .hidden { display: none !important; }

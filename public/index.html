@@ -60,7 +60,6 @@
             <div><span id="totalActivities">0</span> записей</div>
           </div>
           <div id="heatmap" class="heatmap"></div>
-          <div id="legend" class="legend"></div>
         </div>
 
         <div class="card">
@@ -118,7 +117,7 @@
   <div class="modal-back" data-close="add"></div>
   <div class="modal-card">
     <div class="modal-close" data-close="add">×</div>
-    <h2>Новый прогресс</h2>
+    <h2 id="addModalTitle">Новый прогресс</h2>
     <label class="field-label">Категория</label>
     <div id="catSelect" class="cat-select"></div>
     <label class="field-label">Описание</label>
@@ -133,6 +132,25 @@
     <div class="modal-actions">
       <button id="cancelAdd" class="ghost-btn" data-close="add">Отмена</button>
       <button id="confirmAdd" class="green-btn">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Модалка создания категории -->
+<div id="catAddModal" class="modal hidden">
+  <div class="modal-back" data-close="catadd"></div>
+  <div class="modal-card catadd-card">
+    <div class="modal-close" data-close="catadd">×</div>
+    <h2>Новая категория</h2>
+    <label class="field-label">Название</label>
+    <input type="text" id="catAddName" class="catadd-name" placeholder="Например, Математика" maxlength="40" autocomplete="off">
+    <div class="catadd-row">
+      <label class="field-label" style="margin-top:12px">Цвет</label>
+      <div id="catAddPalette" class="catadd-palette"></div>
+    </div>
+    <div class="modal-actions">
+      <button id="catAddCancel" class="ghost-btn">Отмена</button>
+      <button id="catAddOk" class="green-btn">Создать</button>
     </div>
   </div>
 </div>
