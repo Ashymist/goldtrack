@@ -151,6 +151,12 @@ html, body {
 .catbar-list .pick-item:hover { background: #242b33; }
 .catbar-list .pick-item.active { background: #1d3a2a; }
 .catbar-list .pick-swatch { width: 14px; height: 14px; border-radius: 4px; flex: none; }
+.catbar-list .pick-cat-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.catbar-list .pick-del {
+  background: none; border: none; color: var(--muted); cursor: pointer;
+  font-size: 14px; line-height: 1; padding: 0 4px; border-radius: 4px; flex: none;
+}
+.catbar-list .pick-del:hover { color: #f03e3e; }
 .catbar-foot {
   border-top: 1px solid var(--line); padding: 4px 6px;
 }

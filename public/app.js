@@ -214,8 +214,19 @@ function renderCategoryPicker() {
     it.className = 'pick-item';
     it.dataset.cat = id;
     if (pickTarget && state.graph.blocks[pickTarget]?.category === id) it.classList.add('active');
-    it.innerHTML = `<span class="pick-swatch" style="background:${c.color}"></span><span>${escapeHtml(c.name)}</span>`;
-    it.addEventListener('click', e => { e.stopPropagation(); assignCategory(id); });
+    it.innerHTML = `<span class="pick-swatch" style="background:${c.color}"></span><span class="pick-cat-name">${escapeHtml(c.name)}</span><button class="pick-del" title="Удалить категорию">×</button>`;
+    it.addEventListener('click', e => {
+      e.stopPropagation();
+      if (e.target.classList.contains('pick-del')) return;
+      assignCategory(id);
+    });
+    it.querySelector('.pick-del').addEventListener('click', e => {
+      e.stopPropagation();
+      delete state.categories[id];
+      Object.values(state.graph.blocks).forEach(b => { if (b.category === id) b.category = ''; });
+      saveCategories(); saveGraph();
+      renderCategoryPicker(); renderCatLegend(); renderCatManager(); renderNodes(); renderEdges();
+    });
     list.appendChild(it);
   });
   if (!Object.keys(state.categories).length) {
@@ -245,24 +256,44 @@ function assignCategory(id) {
   renderCategoryPicker();
 }
 let catAddColor = '#2fb344';
-const CAT_PALETTE = ['#2fb344','#e8590c','#339af0','#f03e3e','#d6336c','#7048e8','#1098ad','#f59f00'];
+// RGB-палитра (серые + оттенки)
+const CAT_RGB = ['#35393f','#6b7280','#9aa4af','#c0c7d1','#ffffff','#f94144','#e8590c','#f4a261','#f5c542','#90be6d','#2fb344','#239e6c','#277da1','#386fa4','#4361ee','#7209b7','#b5179e','#d6336c','#8d5524','#743403'];
+function recentCount() { return CAT_RGB.length; }
 function renderCatAddPalette() {
-  const box = $('#catAddPalette');
-  box.innerHTML = '';
-  CAT_PALETTE.forEach(c => {
+  const recentBox = $('#catAddRecent');
+  recentBox.innerHTML = '';
+  // последние использованные цвета из существующих категорий
+  const recent = [];
+  Object.values(state.categories).forEach(c => { if (c.color) recent.push(c.color); });
+  // уникальные в порядке появления (последние используют в конце)
+  const recentUniq = [...new Set(recent)];
+  if (!recentUniq.length) {
+    const ph = document.createElement('div');
+    ph.className = 'cp-ph';
+    ph.textContent = 'Пока нет использованных цветов';
+    recentBox.appendChild(ph);
+  } else {
+    recentUniq.slice(-8).reverse().forEach(c => {
+      const sw = document.createElement('div');
+      sw.className = 'cp' + (c === catAddColor ? ' sel' : '');
+      sw.style.background = c;
+      sw.addEventListener('click', () => { catAddColor = c; renderCatAddPalette(); });
+      recentBox.appendChild(sw);
+    });
+  }
+  const rgbBox = $('#catAddRgb');
+  rgbBox.innerHTML = '';
+  CAT_RGB.forEach(c => {
     const sw = document.createElement('div');
     sw.className = 'cp' + (c === catAddColor ? ' sel' : '');
     sw.style.background = c;
-    sw.addEventListener('click', () => {
-      catAddColor = c;
-      renderCatAddPalette();
-    });
-    box.appendChild(sw);
+    sw.addEventListener('click', () => { catAddColor = c; renderCatAddPalette(); });
+    rgbBox.appendChild(sw);
   });
 }
 function openCatAddModal() {
   $('#catAddName').value = '';
-  catAddColor = CAT_PALETTE[Object.keys(state.categories).length % CAT_PALETTE.length];
+  catAddColor = state.categories[Object.keys(state.categories)[Object.keys(state.categories).length - 1]]?.color || '#2fb344';
   renderCatAddPalette();
   $('#catAddModal').classList.remove('hidden');
   setTimeout(() => $('#catAddName').focus(), 50);
@@ -355,56 +386,62 @@ function buildHeatmap(year) {
     }
   });
 
-  // группы колонок по месяцам
-  const monthGroups = [];
-  cols.forEach((wk, ci) => {
-    const monthIdx = wk[Math.min(1, wk.length - 1)].date.getMonth();
-    let last = monthGroups[monthGroups.length - 1];
-    if (!last || last.month !== monthIdx) {
-      last = { month: monthIdx, cols: [] };
-      monthGroups.push(last);
+  // карточка дня
+  function dayCell(date) {
+    const k = dayKey(date);
+    const items = byDay.get(k);
+    const el = document.createElement('div');
+    el.className = 'heatmap-day day-empty';
+    if (items && items.length) {
+      const cat = state.categories[items[0].category];
+      el.style.background = cat ? cat.color : '#3fb950';
+      el.style.opacity = Math.min(1, 0.35 + items.length * 0.45);
+      el.dataset.active = '1';
     }
-    last.cols.push(ci);
-  });
+    el.dataset.k = k;
+    el.addEventListener('mouseenter', ev => showHeatTip(ev, items || [], date));
+    el.addEventListener('mousemove', ev => moveHeatTip(ev));
+    el.addEventListener('mouseleave', hideHeatTip);
+    el.addEventListener('click', () => openDetail(items || []));
+    return el;
+  }
 
   const grid = document.createElement('div');
   grid.className = 'heatmap-grid';
-  monthGroups.forEach(mg => {
+  // каждый месяц строится ровно по своим дням
+  for (let m = 0; m < 12; m++) {
+    const first = new Date(year, m, 1);
+    const lastDay = new Date(year, m + 1, 0).getDate();
     const monthBlock = document.createElement('div');
     monthBlock.className = 'heatmap-month';
     const label = document.createElement('div');
     label.className = 'month-label';
-    label.textContent = new Date(year, mg.month, 1).toLocaleDateString('ru-RU', { month: 'short' });
+    label.textContent = first.toLocaleDateString('ru-RU', { month: 'short' });
     monthBlock.appendChild(label);
     const colsWrap = document.createElement('div');
     colsWrap.className = 'heatmap-monthcols';
-    mg.cols.forEach(ci => {
-      const wk = cols[ci];
+    // недели, пересекающие месяц, начиная с воскресенья недели 1-го числа
+    const firstDow = first.getDay();
+    const weekStart = new Date(first);
+    weekStart.setDate(first.getDate() - firstDow);
+    const cur = new Date(weekStart);
+    const weekEnd = new Date(weekStart);
+    weekEnd.setDate(weekEnd.getDate() + 6);
+    while (cur.getTime() <= new Date(year, m, lastDay).getTime()) {
       const colDiv = document.createElement('div');
       colDiv.className = 'heatmap-col';
-      wk.forEach(cell => {
-        const el = document.createElement('div');
-        const items = byDay.get(cell.k);
-        el.className = 'heatmap-day day-empty';
-        if (items && items.length) {
-          const cat = state.categories[items[0].category];
-          el.style.background = cat ? cat.color : '#3fb950';
-          el.style.opacity = Math.min(1, 0.35 + items.length * 0.45);
-          el.dataset.active = '1';
+      for (let i = 0; i < 7; i++) {
+        const d = new Date(cur);
+        if (d.getFullYear() === year && d.getMonth() === m) {
+          colDiv.appendChild(dayCell(d));
         }
-        if (cell.date.getFullYear() !== year) el.classList.add('out-year');
-        el.dataset.k = cell.k;
-        el.addEventListener('mouseenter', ev => showHeatTip(ev, items || [], cell.date));
-        el.addEventListener('mousemove', ev => moveHeatTip(ev));
-        el.addEventListener('mouseleave', hideHeatTip);
-        el.addEventListener('click', () => openDetail(items || []));
-        colDiv.appendChild(el);
-      });
+        cur.setDate(cur.getDate() + 1);
+      }
       colsWrap.appendChild(colDiv);
-    });
+    }
     monthBlock.appendChild(colsWrap);
     grid.appendChild(monthBlock);
-  });
+  }
   container.appendChild(grid);
 }
 const tip = (() => {
