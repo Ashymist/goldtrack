@@ -54,8 +54,8 @@ function screenToWorld(sx, sy) {
 const bgCanvas = $('#bgCanvas');
 const bgCtx = bgCanvas.getContext('2d');
 function drawGrid() {
-  const w = bgCanvas.offsetWidth || window.innerWidth || document.documentElement.clientWidth;
-  const h = bgCanvas.offsetHeight || window.innerHeight || document.documentElement.clientHeight;
+  const w = canvasView.clientWidth || document.documentElement.clientWidth;
+  const h = canvasView.clientHeight || document.documentElement.clientHeight;
   bgCanvas.width = w;
   bgCanvas.height = h;
   const c = bgCtx;
@@ -95,58 +95,43 @@ function renderNode(layer, b) {
   el.querySelector('.node-text').textContent = b.text || '';
   el.title = b.text || '';
   layer.appendChild(el);
-  // anchors из рёбер
-  for (const e of state.graph.edges) {
-    if (e.source === b.id || e.target === b.id) addAnchor(el, e, b);
-  }
-}
-function addAnchor(nodeEl, e, b) {
-  if (nodeEl._edges) {
-    if (nodeEl._edges.includes(e.id)) return;
-    nodeEl._edges.push(e.id);
-  } else nodeEl._edges = [e.id];
-  const a = document.createElement('div');
-  a.className = 'edge-anchor';
-  a.dataset.edge = e.id;
-  a.style.left = (b.w / 2) + 'px';
-  a.style.top = (b.h / 2) + 'px';
-  nodeEl.appendChild(a);
 }
 
-// Рендер рёбер (SVG) по соединённым портам
-function edgeKey(e) {
-  const bk = state.graph.blocks[e.source];
-  const tk = state.graph.blocks[e.target];
-  if (!bk || !tk) return null;
-  // цвет ребра наследуется от категории блока-источника
-  e.category = bk.category || '';
-  const sx = bk.x + bk.w / 2, sy = bk.y + bk.h / 2;
-  const tx = tk.x + tk.w / 2, ty = tk.y + tk.h / 2;
-  return { sx, sy, tx, ty, cat: e.category, id: e.id };
+// Рендер рёбер (SVG): прямая линия, заканчивающаяся у края блока
+function rectEdgePoint(cx, cy, w, h, ux, uy) {
+  const hw = w / 2, hh = h / 2;
+  const absUx = Math.abs(ux), absUy = Math.abs(uy);
+  const t1 = absUx > 1e-6 ? hw / absUx : Infinity;
+  const t2 = absUy > 1e-6 ? hh / absUy : Infinity;
+  const t = Math.min(t1, t2);
+  return { x: cx + ux * t, y: cy + uy * t };
 }
 function renderEdges() {
   const svg = $('#svgEdges');
-  const { width, height } = world.getBoundingClientRect();
   svg.setAttribute('width', world.scrollWidth);
   svg.setAttribute('height', world.scrollHeight);
   svg.setAttribute('viewBox', `0 0 ${world.scrollWidth} ${world.scrollHeight}`);
   let html = '';
   state.graph.edges.forEach(e => {
-    const p = edgeKey(e);
-    if (!p) return;
-    const dx = p.tx - p.sx, dy = p.ty - p.sy;
+    const bk = state.graph.blocks[e.source];
+    const tk = state.graph.blocks[e.target];
+    if (!bk || !tk) return;
+    e.category = bk.category || '';
+    const sx = bk.x + bk.w / 2, sy = bk.y + bk.h / 2;
+    const tx = tk.x + tk.w / 2, ty = tk.y + tk.h / 2;
+    const dx = tx - sx, dy = ty - sy;
     const len = Math.hypot(dx, dy) || 1;
     const ux = dx / len, uy = dy / len;
-    const bend = 30;
-    const mx = (p.sx + p.tx) / 2, my = (p.sy + p.ty) / 2;
-    const nx = -uy, ny = ux;
-    // avoid bending zero-length
-    const cx = mx + nx * (len < 40 ? 0 : bend) * 0.3;
-    const cy = my + ny * (len < 40 ? 0 : bend) * 0.3;
+    const sIn = rectEdgePoint(sx, sy, bk.w, bk.h, ux, uy);
+    const tIn = rectEdgePoint(tx, ty, tk.w, tk.h, -ux, -uy);
     const color = (e.category && state.categories[e.category]) ? state.categories[e.category].color : '#8892a0';
-    html += `<path d="M ${p.sx} ${p.sy} C ${cx} ${cy}, ${cx} ${cy}, ${p.tx} ${p.ty}" fill="none" stroke="${color}" stroke-width="2" marker-end="url(#arrow)" stroke-linejoin="round"/>`;
+    html += `<line x1="${sIn.x}" y1="${sIn.y}" x2="${tIn.x}" y2="${tIn.y}" stroke="${color}" stroke-width="2" stroke-linecap="round" marker-end="url(#arrow)"/>`;
   });
-  if (!svg.querySelector('defs')) {
+  // если в DOM ещё нет <defs>, создать их
+  const oldDefs = svg.querySelector('defs');
+  const defsHtml = oldDefs ? oldDefs.innerHTML : null;
+  if (!defsHtml) {
+    svg.innerHTML = '';
     const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
     const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
     marker.setAttribute('id', 'arrow');
@@ -162,8 +147,10 @@ function renderEdges() {
     marker.appendChild(poly);
     defs.appendChild(marker);
     svg.appendChild(defs);
+    svg.insertAdjacentHTML('beforeend', html);
+  } else {
+    svg.innerHTML = '<defs>' + defsHtml + '</defs>' + html;
   }
-  svg.innerHTML = '<defs>' + svg.querySelector('defs').innerHTML + '</defs>' + html;
 }
 
 // ---------- Рендер профиля ----------
@@ -599,13 +586,6 @@ function onMouseDown(ev) {
     openCategoryPicker(ev, target.closest('.node').dataset.id);
     return;
   }
-  if (target.classList.contains('edge-anchor')) {
-    ev.preventDefault();
-    const eid = target.dataset.edge;
-    if (connectState) { connectState = null; $('#toolConnect').classList.remove('active'); }
-    deleteEdge(eid);
-    return;
-  }
   const nodeEl = target.closest('.node');
   if (nodeEl) {
     ev.preventDefault();
@@ -630,8 +610,8 @@ function onMouseMove(ev) {
     const b = state.graph.blocks[dragState.id];
     if (!b) return;
     const w = screenToWorld(ev.clientX, ev.clientY);
-    b.x = Math.round((w.x - dragState.offX) / 20) * 20;
-    b.y = Math.round((w.y - dragState.offY) / 20) * 20;
+    b.x = Math.round((w.x - dragState.offX) * 10) / 10;
+    b.y = Math.round((w.y - dragState.offY) * 10) / 10;
     dragState.moved = true;
     renderSingle(idRef(dragState.id)); renderEdges();
     // расширить мир при необходимости

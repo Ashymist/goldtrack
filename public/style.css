@@ -29,9 +29,12 @@ html, body {
 }
 .brand { display: flex; align-items: center; gap: 8px; }
 .logo-dot {
-  width: 12px; height: 12px; border-radius: 50%;
+  width: 26px; height: 26px; border-radius: 8px;
   background: linear-gradient(135deg, #f5c542, #c98a12);
-  box-shadow: 0 0 10px rgba(245,197,66,0.5);
+  box-shadow: 0 0 12px rgba(245,197,66,0.5);
+  color: #1a1f26; font-weight: 800; font-size: 15px;
+  display: flex; align-items: center; justify-content: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .brand-name { font-weight: 700; letter-spacing: 0.3px; }
 .top-right { display: flex; align-items: center; gap: 10px; }
@@ -52,15 +55,15 @@ html, body {
 
 /* ===== Полотно ===== */
 #canvasView { overflow: hidden; background: var(--bg); }
-#bgCanvas { position: absolute; inset: 0; z-index: 0; }
+#bgCanvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; z-index: 0; }
 #world {
   position: absolute; top: 0; left: 0; width: 4000px; height: 4000px;
   transform-origin: 0 0; z-index: 1; will-change: transform;
 }
-#blocksLayer { position: absolute; inset: 0; }
+#blocksLayer { position: absolute; inset: 0; z-index: 1; }
 #svgEdges {
   position: absolute; inset: 0; width: 100%; height: 100%;
-  pointer-events: none; overflow: visible;
+  pointer-events: none; overflow: visible; z-index: 0;
 }
 #selBox {
   position: absolute; border: 1px dashed #5b9cff;
@@ -97,15 +100,6 @@ html, body {
   cursor: pointer; pointer-events: auto;
 }
 .node .cat-chip:hover { transform: scale(1.25); }
-
-/* Подключённые порт-точки */
-.edge-anchor {
-  position: absolute; width: 12px; height: 12px;
-  border-radius: 50%; border: 2px solid #8b949e;
-  background: #1a1f26; transform: translate(-50%, -50%);
-  cursor: crosshair; z-index: 3; pointer-events: auto;
-}
-.edge-anchor:hover { background: #5b9cff; border-color: #fff; }
 
 #edgeTemp { position: absolute; pointer-events: none; z-index: 6; }
 
