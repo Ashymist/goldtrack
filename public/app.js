@@ -148,7 +148,7 @@ function renderEdges() {
     marker.setAttribute('orient', 'auto');
     const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
     poly.setAttribute('points', '0 0, 10 5, 0 10');
-    poly.setAttribute('fill', '#8b949e');
+    poly.setAttribute('fill', 'context-stroke');
     marker.appendChild(poly);
     defs.appendChild(marker);
     svg.appendChild(defs);
@@ -768,6 +768,15 @@ function startConn(sourceId) {
   connState = { source: sourceId };
   $('#zoomHint').textContent = 'Отпустите на другом блоке, чтобы соединить';
 }
+function clientToSvg(ev) {
+  const svg = $('#svgEdges');
+  const ctm = svg.getScreenCTM();
+  if (!ctm) return screenToWorld(ev.clientX, ev.clientY);
+  const pt = svg.createSVGPoint();
+  pt.x = ev.clientX; pt.y = ev.clientY;
+  const p = pt.matrixTransform(ctm.inverse());
+  return { x: p.x, y: p.y };
+}
 function updateTempEdge(ev) {
   const svg = $('#svgEdges');
   let line = svg.querySelector('#tempEdge');
@@ -779,11 +788,11 @@ function updateTempEdge(ev) {
     svg.appendChild(line);
   }
   const src = state.graph.blocks[connState.source];
-  const w = screenToWorld(ev.clientX, ev.clientY);
+  const dst = clientToSvg(ev);
   line.setAttribute('x1', src.x + src.w/2);
   line.setAttribute('y1', src.y + src.h/2);
-  line.setAttribute('x2', w.x);
-  line.setAttribute('y2', w.y);
+  line.setAttribute('x2', dst.x);
+  line.setAttribute('y2', dst.y);
 }
 function clearTempEdge() {
   const line = $('#svgEdges').querySelector('#tempEdge');
