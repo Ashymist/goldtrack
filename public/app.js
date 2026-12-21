@@ -97,10 +97,18 @@ function renderNode(layer, b) {
   el.innerHTML =
     '<span class="cat-chip" data-cat="' + (b.category || '') + '" style="background:' + chipColor(b) + '"></span>' +
     '<span class="conn-handle" title="Потяните к другому блоку, чтобы соединить"></span>' +
+    '<span class="resize-handle" title="Потяните, чтобы изменить размер"></span>' +
     '<span class="node-text"></span>';
   el.querySelector('.node-text').textContent = b.text || '';
   el.title = b.text || '';
+  el.style.fontSize = nodeFontSize(b) + 'px';
   layer.appendChild(el);
+}
+const NODE_BASE_W = 150, NODE_BASE_H = 60, NODE_BASE_FS = 14;
+const NODE_MIN_W = 90, NODE_MIN_H = 40;
+function nodeFontSize(b) {
+  const factor = Math.sqrt((Math.max(b.w, 1) * Math.max(b.h, 1)) / (NODE_BASE_W * NODE_BASE_H));
+  return Math.max(8, Math.round(NODE_BASE_FS * factor * 10) / 10);
 }
 
 // Рендер рёбер (SVG): прямая линия, заканчивающаяся у края блока
@@ -741,6 +749,7 @@ function refreshStats() {
 
 // ---------- Взаимодействие полотна ----------
 let dragState = null;
+let resizeState = null;
 let panState = null;
 let selState = null;
 let connectState = null;
@@ -905,6 +914,14 @@ function onMouseDown(ev) {
     startConn(target.closest('.node').dataset.id);
     return;
   }
+  if (target.classList.contains('resize-handle')) {
+    ev.preventDefault();
+    const id = target.closest('.node').dataset.id;
+    selectOnly(id);
+    const b = state.graph.blocks[id];
+    if (b) resizeState = { id, startW: b.w, startH: b.h, startX: ev.clientX, startY: ev.clientY, moved: false };
+    return;
+  }
   const nodeEl = target.closest('.node');
   if (nodeEl) {
     ev.preventDefault();
@@ -927,6 +944,22 @@ function onMouseDown(ev) {
 function onMouseMove(ev) {
   if (connState) {
     updateTempEdge(ev);
+  } else if (resizeState) {
+    const b = state.graph.blocks[resizeState.id];
+    if (!b) return;
+    const dx = (ev.clientX - resizeState.startX) / cam.scale;
+    const dy = (ev.clientY - resizeState.startY) / cam.scale;
+    b.w = Math.max(NODE_MIN_W, Math.round((resizeState.startW + dx) * 10) / 10);
+    b.h = Math.max(NODE_MIN_H, Math.round((resizeState.startH + dy) * 10) / 10);
+    resizeState.moved = true;
+    const el = $('#blocksLayer').querySelector(`[data-id="${resizeState.id}"]`);
+    if (el) {
+      el.style.width = b.w + 'px';
+      el.style.height = b.h + 'px';
+      el.style.fontSize = nodeFontSize(b) + 'px';
+    }
+    renderEdges();
+    growWorld(b);
   } else if (dragState) {
     const b = state.graph.blocks[dragState.id];
     if (!b) return;
@@ -961,6 +994,9 @@ function renderSingle(id) {
   if (el && b) {
     el.style.left = b.x + 'px';
     el.style.top = b.y + 'px';
+    el.style.width = b.w + 'px';
+    el.style.height = b.h + 'px';
+    el.style.fontSize = nodeFontSize(b) + 'px';
     const t = el.querySelector('.node-text');
     if (t && !el.isContentEditable) t.textContent = b.text;
   } else renderNodes();
@@ -980,6 +1016,10 @@ function onMouseUp(ev) {
   if (connState) {
     const nodeEl = ev.target.closest ? ev.target.closest('.node') : null;
     finishConn(nodeEl ? nodeEl.dataset.id : null);
+  }
+  if (resizeState) {
+    if (resizeState.moved) saveGraph();
+    resizeState = null;
   }
   if (dragState) {
     if (dragState.moved) saveGraph();

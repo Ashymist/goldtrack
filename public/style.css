@@ -80,7 +80,7 @@ html, body {
 
 /* Блок */
 .node {
-  position: absolute; min-width: 140px; min-height: 54px;
+  position: absolute; min-width: 90px; min-height: 40px;
   background: #1a1f26;
   border: 1px solid #3a4250;
   border-radius: 12px;
@@ -113,6 +113,20 @@ html, body {
   transition: transform .1s, background .1s;
 }
 .node .conn-handle:hover { transform: scale(1.25); background: #5b9cff; }
+
+/* Ручка изменения размера блока */
+.node .resize-handle {
+  position: absolute; right: 0; bottom: 0;
+  width: 14px; height: 14px; border-radius: 0 0 12px 0;
+  background: transparent; cursor: nwse-resize; z-index: 4; pointer-events: auto;
+}
+.node .resize-handle::after {
+  content: ''; position: absolute; right: 3px; bottom: 3px;
+  width: 8px; height: 8px;
+  border-right: 2px solid #5b9cff; border-bottom: 2px solid #5b9cff;
+  border-radius: 0 0 2px 0; opacity: .6;
+}
+.node:hover .resize-handle::after, .node.selected .resize-handle::after { opacity: 1; }
 
 #edgeTemp { position: absolute; pointer-events: none; z-index: 6; }
 
