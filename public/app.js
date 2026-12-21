@@ -47,7 +47,8 @@ const cssWorld = () => {
   world.style.transformOrigin = '0 0';
 };
 function screenToWorld(sx, sy) {
-  return { x: (sx - cam.x) / cam.scale, y: (sy - cam.y) / cam.scale };
+  const r = canvasView.getBoundingClientRect();
+  return { x: (sx - r.left - cam.x) / cam.scale, y: (sy - r.top - cam.y) / cam.scale };
 }
 
 // ---------- Рендер сетки ----------
@@ -741,6 +742,7 @@ function refreshStats() {
 // ---------- Взаимодействие полотна ----------
 let dragState = null;
 let panState = null;
+let selState = null;
 let connectState = null;
 let selectedEdgeId = null;
 const canvasView = $('#canvasView');
@@ -877,6 +879,14 @@ function deleteEdge(id) {
 function onMouseDown(ev) {
   const target = ev.target;
 
+  // панорамирование средней (1) или правой (2) кнопкой — из любой точки полотна
+  if (ev.button === 1 || ev.button === 2) {
+    ev.preventDefault();
+    panState = { startX: ev.clientX, startY: ev.clientY, ox: cam.x, oy: cam.y };
+    return;
+  }
+  if (ev.button !== 0) return;
+
   const edgeEl = target.closest ? target.closest('.edge-hit, .edge-line') : null;
   if (edgeEl && edgeEl.dataset.edgeId) {
     ev.preventDefault();
@@ -909,9 +919,9 @@ function onMouseDown(ev) {
     dragState = { id, offX: w.x - b.x, offY: w.y - b.y, moved: false };
     return;
   }
-  // фон — панорама / выделение
+  // фон, левая кнопка — рамка выделения (без панорамирования)
   selectOnly(null);
-  panState = { startX: ev.clientX, startY: ev.clientY, ox: cam.x, oy: cam.y, sx: ev.clientX, sy: ev.clientY };
+  selState = { sx: ev.clientX, sy: ev.clientY };
 }
 
 function onMouseMove(ev) {
@@ -931,9 +941,10 @@ function onMouseMove(ev) {
     cam.x = panState.ox + (ev.clientX - panState.startX);
     cam.y = panState.oy + (ev.clientY - panState.startY);
     cssWorld(); drawGrid();
+  } else if (selState) {
     const s = $('#selBox');
     const srect = canvasView.getBoundingClientRect();
-    const px1 = panState.sx - srect.left, py1 = panState.sy - srect.top;
+    const px1 = selState.sx - srect.left, py1 = selState.sy - srect.top;
     const px2 = ev.clientX - srect.left, py2 = ev.clientY - srect.top;
     const sx = Math.min(px1, px2), sy = Math.min(py1, py2);
     const ww = Math.abs(px2 - px1), wh = Math.abs(py2 - py1);
@@ -974,10 +985,22 @@ function onMouseUp(ev) {
     if (dragState.moved) saveGraph();
     dragState = null;
   }
-  if (panState) {
+  if (panState) { panState = null; }
+  if (selState) {
     const s = $('#selBox');
-    panState = null;
     s.style.display = 'none';
+    const x1 = selState.sx, y1 = selState.sy, x2 = ev.clientX, y2 = ev.clientY;
+    selState = null;
+    const a = screenToWorld(Math.min(x1, x2), Math.min(y1, y2));
+    const b = screenToWorld(Math.max(x1, x2), Math.max(y1, y2));
+    let any = false;
+    Object.values(state.graph.blocks).forEach(bl => {
+      const hit = bl.x < b.x && bl.x + bl.w > a.x && bl.y < b.y && bl.y + bl.h > a.y;
+      bl.selected = hit;
+      if (hit) any = true;
+    });
+    if (any) selectedEdgeId = null;
+    renderNodes(); renderEdges();
   }
 }
 
