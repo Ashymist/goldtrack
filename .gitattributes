@@ -1,0 +1,9 @@
+* text=auto
+install.sh text eol=lf
+server.js text eol=lf
+public/*.js text eol=lf
+public/*.css text eol=lf
+public/*.html text eol=lf
+*.md text eol=lf
+.gitignore text eol=lf
+LICENSE text eol=lf

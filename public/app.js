@@ -1,0 +1,894 @@
+'use strict';
+
+/* ============================================================
+   goldtrack — декомпозиция проблем + трекинг прогресса
+   Планы: полотно (Part 1) и профиль (Part 2)
+   ============================================================ */
+
+// ---------- Утилиты ----------
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const uid = () => 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const fmtShort = d => {
+  const dt = typeof d === 'string' ? new Date(d) : d;
+  return dt.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' });
+};
+const dayKey = d => {
+  const dt = typeof d === 'string' ? new Date(d) : d;
+  const y = dt.getFullYear(), m = String(dt.getMonth() + 1).padStart(2, '0'), dd = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${dd}`;
+};
+const stripHtml = h => {
+  const t = document.createElement('div');
+  t.innerHTML = h || '';
+  return (t.textContent || '').trim();
+};
+
+const HUE_CATEGORIES = {}; // category id -> color
+
+// ---------- Состояние ----------
+const state = {
+  graph: { blocks: {}, edges: [], nextId: 100 },
+  settings: { avatar: '', displayName: 'Gold Tracker' },
+  categories: {},
+  progress: [],
+  view: 'canvas'
+};
+
+// ---------- Трансформация полотна ----------
+const cam = {
+  x: 0, y: 0, scale: 1,
+  min: 0.25, max: 2.5
+};
+const world = $('#world');
+const cssWorld = () => {
+  world.style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.scale})`;
+  world.style.transformOrigin = '0 0';
+};
+function screenToWorld(sx, sy) {
+  return { x: (sx - cam.x) / cam.scale, y: (sy - cam.y) / cam.scale };
+}
+
+// ---------- Рендер сетки ----------
+const bgCanvas = $('#bgCanvas');
+const bgCtx = bgCanvas.getContext('2d');
+function drawGrid() {
+  const w = bgCanvas.offsetWidth || window.innerWidth || document.documentElement.clientWidth;
+  const h = bgCanvas.offsetHeight || window.innerHeight || document.documentElement.clientHeight;
+  bgCanvas.width = w;
+  bgCanvas.height = h;
+  const c = bgCtx;
+  c.clearRect(0, 0, bgCanvas.width, bgCanvas.height);
+  const grid = 40;
+  c.strokeStyle = '#222932';
+  c.lineWidth = 1;
+  const g = grid * cam.scale;
+  if (g < 8) return;
+  const ox = (cam.x % g + g) % g;
+  const oy = (cam.y % g + g) % g;
+  c.beginPath();
+  for (let x = ox; x < bgCanvas.width; x += g) { c.moveTo(x, 0); c.lineTo(x, bgCanvas.height); }
+  for (let y = oy; y < bgCanvas.height; y += g) { c.moveTo(0, y); c.lineTo(bgCanvas.width, y); }
+  c.stroke();
+}
+
+// ---------- Рендер полотна ----------
+function renderNodes() {
+  const layer = $('#blocksLayer');
+  layer.innerHTML = '';
+  const list = Object.values(state.graph.blocks)
+    .sort((a, b) => (a.z || 0) - (b.z || 0));
+  for (const b of list) renderNode(layer, b);
+}
+function renderNode(layer, b) {
+  const el = document.createElement('div');
+  el.className = 'node' + (b.selected ? ' selected' : '');
+  el.dataset.id = b.id;
+  el.style.left = b.x + 'px';
+  el.style.top = b.y + 'px';
+  el.style.width = b.w + 'px';
+  el.style.height = b.h + 'px';
+  el.innerHTML =
+    '<span class="cat-chip" data-cat="' + (b.category || '') + '" style="background:' + hexA(b.color || '#9aa4af', 1) + '"></span>' +
+    '<span class="node-text"></span>';
+  el.querySelector('.node-text').textContent = b.text || '';
+  el.title = b.text || '';
+  layer.appendChild(el);
+  // anchors из рёбер
+  for (const e of state.graph.edges) {
+    if (e.source === b.id || e.target === b.id) addAnchor(el, e, b);
+  }
+}
+function addAnchor(nodeEl, e, b) {
+  if (nodeEl._edges) {
+    if (nodeEl._edges.includes(e.id)) return;
+    nodeEl._edges.push(e.id);
+  } else nodeEl._edges = [e.id];
+  const a = document.createElement('div');
+  a.className = 'edge-anchor';
+  a.dataset.edge = e.id;
+  a.style.left = (b.w / 2) + 'px';
+  a.style.top = (b.h / 2) + 'px';
+  nodeEl.appendChild(a);
+}
+
+// Рендер рёбер (SVG) по соединённым портам
+function edgeKey(e) {
+  const bk = state.graph.blocks[e.source];
+  const tk = state.graph.blocks[e.target];
+  if (!bk || !tk) return null;
+  // цвет ребра наследуется от категории блока-источника
+  e.category = bk.category || '';
+  const sx = bk.x + bk.w / 2, sy = bk.y + bk.h / 2;
+  const tx = tk.x + tk.w / 2, ty = tk.y + tk.h / 2;
+  return { sx, sy, tx, ty, cat: e.category, id: e.id };
+}
+function renderEdges() {
+  const svg = $('#svgEdges');
+  const { width, height } = world.getBoundingClientRect();
+  svg.setAttribute('width', world.scrollWidth);
+  svg.setAttribute('height', world.scrollHeight);
+  svg.setAttribute('viewBox', `0 0 ${world.scrollWidth} ${world.scrollHeight}`);
+  let html = '';
+  state.graph.edges.forEach(e => {
+    const p = edgeKey(e);
+    if (!p) return;
+    const dx = p.tx - p.sx, dy = p.ty - p.sy;
+    const len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len, uy = dy / len;
+    const bend = 30;
+    const mx = (p.sx + p.tx) / 2, my = (p.sy + p.ty) / 2;
+    const nx = -uy, ny = ux;
+    // avoid bending zero-length
+    const cx = mx + nx * (len < 40 ? 0 : bend) * 0.3;
+    const cy = my + ny * (len < 40 ? 0 : bend) * 0.3;
+    const color = (e.category && state.categories[e.category]) ? state.categories[e.category].color : '#8892a0';
+    html += `<path d="M ${p.sx} ${p.sy} C ${cx} ${cy}, ${cx} ${cy}, ${p.tx} ${p.ty}" fill="none" stroke="${color}" stroke-width="2" marker-end="url(#arrow)" stroke-linejoin="round"/>`;
+  });
+  if (!svg.querySelector('defs')) {
+    const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+    const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
+    marker.setAttribute('id', 'arrow');
+    marker.setAttribute('viewBox', '0 0 10 10');
+    marker.setAttribute('refX', '9');
+    marker.setAttribute('refY', '5');
+    marker.setAttribute('markerWidth', '7');
+    marker.setAttribute('markerHeight', '7');
+    marker.setAttribute('orient', 'auto');
+    const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+    poly.setAttribute('points', '0 0, 10 5, 0 10');
+    poly.setAttribute('fill', '#8b949e');
+    marker.appendChild(poly);
+    defs.appendChild(marker);
+    svg.appendChild(defs);
+  }
+  svg.innerHTML = '<defs>' + svg.querySelector('defs').innerHTML + '</defs>' + html;
+}
+
+// ---------- Рендер профиля ----------
+function renderAvatar() {
+  $('#avatarBtn').style.backgroundImage = `url("${state.settings.avatar}")`;
+  $('#profileAvatar').src = state.settings.avatar;
+  $('#profileName').textContent = state.settings.displayName;
+}
+function renderCategoryUI() {
+  renderCategoryPicker();
+  renderCatSelect();
+  renderCatLegend();
+}
+function renderCategoryPicker() {
+  const p = $('#categoryPicker');
+  p.innerHTML = '';
+  Object.entries(state.categories).forEach(([id, c]) => {
+    const it = document.createElement('div');
+    it.className = 'pick-item';
+    it.dataset.cat = id;
+    it.innerHTML = `<span class="pick-swatch" style="background:${c.color}"></span><span>${escapeHtml(c.name)}</span>`;
+    it.addEventListener('click', e => { e.stopPropagation(); assignCategory(id); });
+    p.appendChild(it);
+  });
+  const rm = document.createElement('div');
+  rm.className = 'pick-item';
+  rm.innerHTML = '<span class="pick-remove">✕ Без категории</span>';
+  rm.addEventListener('click', e => { e.stopPropagation(); assignCategory(''); });
+  p.appendChild(rm);
+}
+let pickTarget = null;
+function openCategoryPicker(ev, nodeId) {
+  pickTarget = nodeId;
+  const p = $('#categoryPicker');
+  p.classList.remove('hidden');
+  const r = p.getBoundingClientRect();
+  let x = ev.clientX, y = ev.clientY;
+  if (x + r.width > window.innerWidth) x = ev.clientX - r.width;
+  if (y + r.height > window.innerHeight) y = ev.clientY - r.height;
+  p.style.left = x + 'px';
+  p.style.top = y + 'px';
+}
+function assignCategory(id) {
+  const b = state.graph.blocks[pickTarget];
+  if (!b) return;
+  // переключение: повторный клик снимает
+  b.category = (b.category === id) ? '' : id;
+  saveGraph();
+  setTimeout(() => $('#categoryPicker').classList.add('hidden'), 0);
+}
+function renderCatSelect() {
+  const sel = $('#catSelect');
+  sel.innerHTML = '';
+  Object.entries(state.categories).forEach(([id, c]) => {
+    const o = document.createElement('div');
+    o.className = 'cat-option';
+    o.dataset.id = id;
+    o.innerHTML = `<span class="sw" style="background:${c.color}"></span>${escapeHtml(c.name)}`;
+    o.addEventListener('click', () => {
+      $$('.cat-option', sel).forEach(x => x.classList.remove('active'));
+      o.classList.add('active');
+      sel.dataset.chosen = id;
+    });
+    sel.appendChild(o);
+  });
+  $$('.cat-option', sel)[0]?.classList.add('active');
+  sel.dataset.chosen = Object.keys(state.categories)[0] || '';
+}
+function renderCatLegend() {
+  const card = $('.profile-main .card');
+  let old = $('#catLegend');
+  if (old) old.remove();
+  const div = document.createElement('div');
+  div.id = 'catLegend';
+  div.className = 'cat-legend';
+  Object.entries(state.categories).forEach(([id, c]) => {
+    const it = document.createElement('div');
+    it.className = 'cat-item';
+    it.innerHTML = `<span class="sw" style="background:${c.color}"></span>${escapeHtml(c.name)}`;
+    div.appendChild(it);
+  });
+  card.insertBefore(div, $('#heatmap'));
+}
+
+// ---------- Тепловая карта ----------
+function buildHeatmap(year) {
+  $('#heatmap').innerHTML = '';
+  const container = $('#heatmap');
+  const start = new Date(year, 0, 1);
+  const end = new Date(year, 11, 31);
+  // округление до воскресенья (колонки недель)
+  const firstDow = start.getDay(); // 0 = Вс
+  const startCol = new Date(start);
+  startCol.setDate(start.getDate() - firstDow);
+  const endDow = end.getDay();
+  const endCol = new Date(end);
+  if (endDow !== 6) endCol.setDate(end.getDate() + (6 - endDow));
+
+  const dayIndex = new Map();
+  const d = new Date(startCol);
+  const cols = [];
+  while (d <= endCol) {
+    const wk = [];
+    for (let i = 0; i < 7; i++) {
+      const k = dayKey(d);
+      dayIndex.set(k, { w: cols.length, r: i, d: d.getDate() });
+      wk.push({ k, date: new Date(d) });
+      d.setDate(d.getDate() + 1);
+    }
+    cols.push(wk);
+  }
+
+  const byDay = new Map();
+  state.progress.forEach(p => {
+    const k = dayKey(p.date);
+    if (!byDay.has(k)) byDay.set(k, []);
+    byDay.get(k).push(p);
+    if (!dayIndex.has(k) && new Date(p.date).getFullYear() === year) {
+      // добавим если в вычисленном диапазоне
+    }
+  });
+
+  const grid = document.createElement('div');
+  grid.className = 'heatmap-grid';
+  cols.forEach((wk, ci) => {
+    const colDiv = document.createElement('div');
+    colDiv.className = 'heatmap-col';
+    // месячная подпись
+    wk.forEach(cell => {
+      const el = document.createElement('div');
+      const items = byDay.get(cell.k);
+      el.className = 'heatmap-day day-empty';
+      if (items && items.length) {
+        // цвет категории первой записи
+        const cat = state.categories[items[0].category];
+        el.style.background = cat ? cat.color : '#3fb950';
+        el.style.opacity = Math.min(1, 0.35 + items.length * 0.45);
+        el.dataset.active = '1';
+      }
+      // для дней вне текущего года — сделать светлее
+      if (cell.date.getFullYear() !== year) el.classList.add('out-year');
+      el.dataset.k = cell.k;
+      el.addEventListener('mouseenter', ev => showHeatTip(ev, items || []));
+      el.addEventListener('mousemove', ev => moveHeatTip(ev));
+      el.addEventListener('mouseleave', hideHeatTip);
+      el.addEventListener('click', () => openDetail(items || []));
+      colDiv.appendChild(el);
+    });
+    grid.appendChild(colDiv);
+  });
+  container.appendChild(grid);
+
+  // подписи месяцев
+  const ms = document.createElement('div');
+  ms.className = 'month-scale';
+  const months = [];
+  for (let m = 0; m < 12; m++) months.push(m);
+  ms.innerHTML = months.map((m, i) => {
+    const mon = new Date(year, m, 1);
+    if (i % 2 === 0) return `<span>${mon.toLocaleDateString('ru-RU', { month: 'short' })}</span>`;
+    return '';
+  }).join('');
+  container.appendChild(ms);
+  renderLegend();
+}
+function renderLegend() {
+  const l = $('#legend');
+  l.innerHTML = 'Меньше&nbsp;';
+  const gs = ['#21262d','#2ea043','#238636','#1a7f37','#177245'];
+  gs.forEach(c => { l.insertAdjacentHTML('beforeend', `<span class="lsq" style="background:${c}"></span>`); });
+  l.insertAdjacentHTML('beforeend', '&nbsp;Больше');
+}
+
+const tip = (() => {
+  const el = document.createElement('div');
+  el.className = 'heat-tip';
+  el.style.display = 'none';
+  document.body.appendChild(el);
+  return el;
+})();
+function showHeatTip(ev, items) {
+  if (!items || !items.length) { hideHeatTip(); return; }
+  const first = items[0];
+  const cat = state.categories[first.category];
+  tip.innerHTML = '';
+  const catRow = document.createElement('div');
+  catRow.className = 'tt-cat';
+  catRow.innerHTML = `<span class="sw" style="background:${cat ? cat.color : '#3fb950'}"></span>${escapeHtml(cat ? cat.name : 'Без категории')}`;
+  const body = document.createElement('div');
+  body.className = 'tt-body';
+  body.textContent = items.map(x => stripHtml(x.text)).join(' · ');
+  tip.appendChild(catRow);
+  tip.appendChild(body);
+  tip.style.display = 'block';
+  positionTip(ev);
+}
+function moveHeatTip(ev) { positionTip(ev); }
+function positionTip(ev) {
+  tip.style.left = clamp(ev.clientX + 12, 8, window.innerWidth - tip.offsetWidth - 8) + 'px';
+  tip.style.top = clamp(ev.clientY + 14, 8, window.innerHeight - tip.offsetHeight - 8) + 'px';
+}
+function hideHeatTip() { tip.style.display = 'none'; }
+
+// ---------- Детали записи ----------
+function openDetail(items) {
+  if (!items || !items.length) return;
+  const first = items[0];
+  const cat = state.categories[first.category];
+  const chip = $('#detailChip');
+  chip.style.background = (cat ? cat.color : '#3fb950') + '22';
+  chip.innerHTML = `<span style="width:10px;height:10px;border-radius:3px;background:${cat ? cat.color : '#3fb950'};display:inline-block"></span> ${escapeHtml(cat ? cat.name : 'Без категории')}`;
+  $('#detailDate').textContent = fmtShort(first.date)+ ` · ${items.length} запис.`;
+  // объединить все записи дня
+  const body = $('#detailBody');
+  body.innerHTML = '';
+  items.forEach(p => {
+    const div = document.createElement('div');
+    div.innerHTML = p.rendered || escapeHtml(p.text || '');
+    body.appendChild(div);
+  });
+  $('#detailModal').classList.remove('hidden');
+}
+
+// ---------- Недавняя активность ----------
+function renderRecent() {
+  const list = $('#recentList');
+  const empty = $('#recentEmpty');
+  const items = state.progress.slice(0, 15);
+  list.innerHTML = '';
+  if (!items.length) { empty.classList.remove('hidden'); return; }
+  empty.classList.add('hidden');
+  items.forEach(p => {
+    const cat = state.categories[p.category];
+    const row = document.createElement('div');
+    row.className = 'recent-item';
+    const title = stripHtml(p.text) || '(без описания)';
+    row.innerHTML =
+      `<span class="recent-dot" style="background:${cat ? cat.color : '#3fb950'}"></span>` +
+      `<div class="recent-body"><div class="recent-title"></div><div class="recent-cat">${escapeHtml(cat ? cat.name : 'Без категории')}</div></div>` +
+      `<span class="recent-date">${fmtShort(p.date)}</span>` +
+      `<button class="recent-del" title="Удалить">Удалить</button>`;
+    row.querySelector('.recent-title').textContent = title;
+    row.querySelector('.recent-body').addEventListener('click', () => openDetail([p]));
+    row.querySelector('.recent-del').addEventListener('click', e => {
+      e.stopPropagation();
+      deleteProgress(p.id);
+    });
+    list.appendChild(row);
+  });
+}
+
+// ---------- API ----------
+async function api(path, opts = {}) {
+  const res = await fetch('/api/' + path, Object.assign({ headers: { 'Content-Type': 'application/json' } }, opts));
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'API error');
+  return res.json();
+}
+async function loadAll() {
+  const [g, s, c, p] = await Promise.all([
+    api('graph'), api('settings'), api('categories'), api('progress')
+  ]);
+  state.graph = g; state.settings = s; state.categories = c; state.progress = p;
+}
+function saveGraph() {
+  api('graph', { method: 'PUT', body: JSON.stringify(state.graph) })
+    .catch(e => console.error('save graph', e));
+}
+async function addProgress(item) {
+  const p = await api('progress', { method: 'POST', body: JSON.stringify(item) });
+  state.progress.unshift(p);
+  refreshStats();
+}
+async function deleteProgress(id) {
+  state.progress = state.progress.filter(x => x.id !== id);
+  await api('progress/' + id, { method: 'DELETE' }).catch(() => {});
+  refreshStats();
+}
+
+// ---------- Редактор добавления прогресса ----------
+const editor = $('#editor');
+function execCmd(cmd) {
+  editor.focus();
+  document.execCommand(cmd, false, null);
+}
+function toolbarCmd(cmd) {
+  if (cmd === 'image') {
+    const file = document.createElement('input');
+    file.type = 'file';
+    file.accept = 'image/*';
+    file.onchange = () => {
+      if (file.files[0]) {
+        const fr = new FileReader();
+        fr.onload = () => insertImageData(fr.result);
+        fr.readAsDataURL(file.files[0]);
+      }
+    };
+    file.click();
+    return;
+  }
+  if (cmd === 'link') {
+    const url = prompt('Введите ссылку (https://…)');
+    if (url) { editor.focus(); document.execCommand('createLink', false, url.trim()); }
+    return;
+  }
+  document.execCommand(cmd, false, null);
+}
+function insertImageData(dataUrl) {
+  editor.focus();
+  document.execCommand('insertImage', false, dataUrl);
+}
+// Ctrl+V с картинкой в клипбуфе
+editor.addEventListener('paste', e => {
+  const items = e.clipboardData && e.clipboardData.items;
+  if (!items) return;
+  for (const it of items) {
+    if (it.type.indexOf('image') === 0) {
+      e.preventDefault();
+      const file = it.getAsFile();
+      const fr = new FileReader();
+      fr.onload = () => insertImageData(fr.result);
+      fr.readAsDataURL(file);
+      return;
+    }
+  }
+});
+$('#editor').addEventListener('keyup', e => { e.stopPropagation(); });
+Object.assign(window, { execCmd, toolbarCmd });
+
+// ---------- Профиль: год ----------
+let selectedYear;
+function refreshStats() {
+  const byDay = new Map();
+  state.progress.forEach(p => {
+    const k = dayKey(p.date);
+    byDay.set(k, (byDay.get(k) || []).concat([p]));
+  });
+  const days = byDay.size;
+  let streak = 0, maxStreak = 0;
+  const sorted = Array.from(byDay.keys()).sort();
+  const set = new Set(sorted);
+  // простая серия по календарным дням
+  const dateOf = k => new Date(k);
+  const dayMs = 86400000;
+  let prev = null;
+  sorted.forEach(k => {
+    const cur = new Date(k).getTime();
+    if (prev !== null && cur - prev === dayMs) streak++;
+    else streak = 1;
+    maxStreak = Math.max(maxStreak, streak);
+    prev = cur;
+  });
+  $('#statDays').textContent = days;
+  $('#statStreak').textContent = maxStreak;
+  $('#totalActiveDays').textContent = days;
+  $('#totalActivities').textContent = state.progress.length;
+  $('#cardTitle').textContent = `${days} записей в году ${selectedYear}`;
+  $('#yearRange').textContent = `${selectedYear}, итог: ${days} активных дней, макс. серия ${maxStreak}`;
+  // наполнить селект годов
+  const years = new Set();
+  state.progress.forEach(p => years.add(new Date(p.date).getFullYear()));
+  years.add(new Date().getFullYear());
+  const sel = $('#yearSelect');
+  const current = sel.value || selectedYear;
+  sel.innerHTML = '';
+  [...years].sort((a, b) => b - a).forEach(y => {
+    const o = document.createElement('option');
+    o.value = y; o.textContent = y;
+    sel.appendChild(o);
+  });
+  if (current) sel.value = String(current);
+  selectedYear = parseInt(sel.value || String(new Date().getFullYear()), 10);
+  buildHeatmap(selectedYear);
+  renderRecent();
+}
+
+// ---------- Взаимодействие полотна ----------
+let dragState = null;
+let panState = null;
+let connectState = null;
+const canvasView = $('#canvasView');
+
+function createNode(x, y) {
+  const id = uid();
+  state.graph.blocks[id] = {
+    id, x, y, w: 150, h: 60, text: 'Новый блок', category: '', z: Date.now()
+  };
+  saveGraph();
+  renderNodes(); renderEdges();
+  requestAnimationFrame(() => {
+    const el = $(`[data-id="${id}"]`);
+    const t = el && el.querySelector('.node-text');
+    if (el && t) {
+      el.contentEditable = 'true';
+      el.classList.add('feedback');
+      t.focus();
+      document.execCommand('selectAll');
+      t.addEventListener('blur', () => {
+        el.contentEditable = 'false';
+        el.classList.remove('feedback');
+        state.graph.blocks[id].text = t.textContent;
+        saveGraph();
+      }, { once: true });
+    }
+  });
+  return id;
+}
+
+function selectOnly(id) {
+  Object.values(state.graph.blocks).forEach(b => b.selected = (b.id === id));
+  renderNodes(); renderEdges();
+}
+function deleteSelected() {
+  Object.values(state.graph.blocks).forEach(b => {
+    if (b.selected) {
+      delete state.graph.blocks[b.id];
+      state.graph.edges = state.graph.edges.filter(e => e.source !== b.id && e.target !== b.id);
+    }
+  });
+  saveGraph();
+  renderNodes(); renderEdges();
+}
+function deleteEdge(id) {
+  state.graph.edges = state.graph.edges.filter(e => e.id !== id);
+  saveGraph();
+  renderNodes(); renderEdges();
+}
+
+function onMouseDown(ev) {
+  const target = ev.target;
+
+  if (target.classList.contains('cat-chip')) {
+    ev.preventDefault();
+    openCategoryPicker(ev, target.closest('.node').dataset.id);
+    return;
+  }
+  if (target.classList.contains('edge-anchor')) {
+    ev.preventDefault();
+    const eid = target.dataset.edge;
+    if (connectState) { connectState = null; $('#toolConnect').classList.remove('active'); }
+    deleteEdge(eid);
+    return;
+  }
+  const nodeEl = target.closest('.node');
+  if (nodeEl) {
+    ev.preventDefault();
+    const id = nodeEl.dataset.id;
+    if (connectState) {
+      connectTo(id);
+      return;
+    }
+    selectOnly(id);
+    const b = state.graph.blocks[id];
+    const w = screenToWorld(ev.clientX, ev.clientY);
+    dragState = { id, offX: w.x - b.x, offY: w.y - b.y, moved: false };
+    return;
+  }
+  // фон — панорама / выделение
+  selectOnly(null);
+  panState = { startX: ev.clientX, startY: ev.clientY, ox: cam.x, oy: cam.y, sx: ev.clientX, sy: ev.clientY };
+}
+
+function onMouseMove(ev) {
+  if (dragState) {
+    const b = state.graph.blocks[dragState.id];
+    if (!b) return;
+    const w = screenToWorld(ev.clientX, ev.clientY);
+    b.x = Math.round((w.x - dragState.offX) / 20) * 20;
+    b.y = Math.round((w.y - dragState.offY) / 20) * 20;
+    dragState.moved = true;
+    renderSingle(idRef(dragState.id)); renderEdges();
+    // расширить мир при необходимости
+    growWorld(b);
+  } else if (panState) {
+    cam.x = panState.ox + (ev.clientX - panState.startX);
+    cam.y = panState.oy + (ev.clientY - panState.startY);
+    cssWorld(); drawGrid();
+    const s = $('#selBox');
+    const sx = Math.min(panState.sx, ev.clientX), sy = Math.min(panState.sy, ev.clientY);
+    const ww = Math.abs(ev.clientX - panState.sx), wh = Math.abs(ev.clientY - panState.sy);
+    s.style.display = 'block';
+    s.style.left = sx + 'px'; s.style.top = sy + 'px';
+    s.style.width = ww + 'px'; s.style.height = wh + 'px';
+  }
+}
+let idRef = id => id;
+function renderSingle(id) {
+  const layer = $('#blocksLayer');
+  const el = layer.querySelector(`[data-id="${id}"]`);
+  const b = state.graph.blocks[id];
+  if (el && b) {
+    el.style.left = b.x + 'px';
+    el.style.top = b.y + 'px';
+    const t = el.querySelector('.node-text');
+    if (t && !el.isContentEditable) t.textContent = b.text;
+  } else renderNodes();
+}
+function growWorld(b) {
+  const needW = b.x + b.w + 500, needH = b.y + b.h + 500;
+  if (needW > world.scrollWidth || needH > world.scrollHeight) {
+    const nw = Math.max(world.scrollWidth, needW);
+    const nh = Math.max(world.scrollHeight, needH);
+    world.style.width = nw + 'px';
+    world.style.height = nh + 'px';
+    renderEdges();
+  }
+}
+let didPan = false;
+function onMouseUp(ev) {
+  if (dragState) {
+    if (dragState.moved) saveGraph();
+    dragState = null;
+  }
+  if (panState) {
+    const s = $('#selBox');
+    panState = null;
+    s.style.display = 'none';
+  }
+}
+
+function onWheel(ev) {
+  ev.preventDefault();
+  const rect = canvasView.getBoundingClientRect();
+  const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+  const delta = ev.deltaY > 0 ? 0.9 : 1.1;
+  const ns = clamp(cam.scale * delta, cam.min, cam.max);
+  const k = ns / cam.scale;
+  // zoom к курсору
+  cam.x = mx - (mx - cam.x) * k;
+  cam.y = my - (my - cam.y) * k;
+  cam.scale = ns;
+  cssWorld(); drawGrid();
+}
+
+// Connect mode
+function toggleConnect() {
+  connectState = connectState ? null : {};
+  $('#toolConnect').classList.toggle('active', !!connectState);
+  if (connectState) $('#zoomHint').textContent = 'Кликните блок-источник, затем блок-назначение';
+  else $('#zoomHint').textContent = 'Колесо — масштаб · Пробел — панорамирование · Delete — удалить';
+}
+function connectTo(id) {
+  if (!connectState.source) {
+    connectState.source = id;
+    // подсветка источника
+    return;
+  }
+  if (connectState.source === id) { connectState = null; $('#toolConnect').classList.remove('active'); return; }
+  const source = connectState.source;
+  const target = id;
+  const exists = state.graph.edges.some(e => e.source === source && e.target === target);
+  if (!exists) {
+    state.graph.edges.push({
+      id: 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      source, target, category: ''
+    });
+    saveGraph();
+  }
+  connectState = null;
+  $('#toolConnect').classList.remove('active');
+  renderNodes(); renderEdges();
+}
+
+// ---------- Инициализация полотна ----------
+function initCanvas() {
+  // начальная демо-структура, если пусто
+  const keys = Object.keys(state.graph.blocks);
+  const el = $('#blocksLayer');
+
+  cssWorld(); drawGrid();
+  renderNodes(); renderEdges();
+
+  // события
+  canvasView.addEventListener('mousedown', onMouseDown);
+  window.addEventListener('mousemove', onMouseMove);
+  window.addEventListener('mouseup', onMouseUp);
+  canvasView.addEventListener('wheel', onWheel, { passive: false });
+  canvasView.addEventListener('contextmenu', e => e.preventDefault());
+
+  $('#toolAdd').addEventListener('click', () => {
+    const vp = { x: (canvasView.clientWidth / 2 - cam.x) / cam.scale, y: (canvasView.clientHeight / 2 - cam.y) / cam.scale };
+    createNode(vp.x - 75, vp.y - 30);
+  });
+  $('#toolConnect').addEventListener('click', toggleConnect);
+  $('#toolDelete').addEventListener('click', () => {
+    if (connectState) { connectState = null; $('#toolConnect').classList.remove('active'); }
+    else deleteSelected();
+  });
+
+  // горячие клавиши
+  window.addEventListener('keydown', e => {
+    if (e.target.isContentEditable || e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+    if (e.code === 'KeyN') { $('#toolAdd').click(); e.preventDefault(); }
+    else if (e.code === 'KeyC') { toggleConnect(); e.preventDefault(); }
+    else if (e.code === 'Delete' || e.code === 'Backspace') { deleteSelected(); e.preventDefault(); }
+    else if (e.code === 'Space') { e.preventDefault(); }
+  });
+
+  // скрыть пикер при клике вне
+  document.addEventListener('click', e => {
+    if (!e.target.closest('#categoryPicker') && !e.target.classList.contains('cat-chip')) {
+      $('#categoryPicker').classList.add('hidden');
+    }
+    if (e.target.classList.contains('modal-back')) {
+      e.target.closest('.modal').classList.add('hidden');
+    }
+    if (e.target.dataset.close) {
+      $('#' + e.target.dataset.close + 'Modal')?.classList.add('hidden');
+    }
+  });
+
+  // перезапись кликов по полотну для пустого фона
+  canvasView.addEventListener('dblclick', e => {
+    if (!e.target.closest('.node')) {
+      const w = screenToWorld(e.clientX, e.clientY);
+      createNode(w.x - 75, w.y - 30);
+    }
+  });
+
+  // рендер фона при ресайзе
+  window.addEventListener('resize', drawGrid);
+  requestAnimationFrame(drawGrid);
+  setTimeout(drawGrid, 150);
+}
+
+// ---------- Навигация по видам ----------
+function showView(v) {
+  state.view = v;
+  $('#canvasView').classList.toggle('hidden', v !== 'canvas');
+  $('#profileView').classList.toggle('hidden', v !== 'profile');
+  $('#tools').classList.toggle('hidden', v !== 'canvas');
+  $('#canvasView').classList.toggle('full', v !== 'canvas');
+  if (v === 'canvas') { cssWorld(); drawGrid(); }
+  if (v === 'profile') refreshStats();
+}
+$('#avatarBtn').addEventListener('click', () => showView('profile'));
+$('#avatarBtn').title = 'Профиль и прогресс';
+$('#backBtn').addEventListener('click', () => showView('canvas'));
+
+// ---------- Модалка добавления прогресса ----------
+$('#addProgressBtn').addEventListener('click', openAddModal);
+$('#confirmAdd').addEventListener('click', submitProgress);
+$('#cancelAdd').addEventListener('click', closeAddModal);
+$('#editor').nextElementSibling; // noop
+
+function openAddModal() {
+  renderCatSelect();
+  $('#editor').innerHTML = '';
+  $('#addModal').classList.remove('hidden');
+  setTimeout(() => $('#editor').focus(), 50);
+}
+function closeAddModal() { $('#addModal').classList.add('hidden'); }
+function submitProgress() {
+  const cat = $('#catSelect').dataset.chosen || Object.keys(state.categories)[0] || '';
+  if (!$('#editor').innerText.trim() && !$('#editor').querySelector('img')) {
+    alert('Опишите, что было сделано');
+    return;
+  }
+  const item = {
+    date: new Date().toISOString(),
+    category: cat,
+    text: $('#editor').innerText.trim(),
+    rendered: $('#editor').innerHTML
+  };
+  addProgress(item).then(() => closeAddModal());
+}
+
+// ---------- Аватар ----------
+$('#profileAvatar').addEventListener('click', () => {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/*';
+  input.onchange = () => {
+    const f = input.files[0];
+    if (!f) return;
+    const fr = new FileReader();
+    fr.onload = () => {
+      state.settings.avatar = fr.result;
+      renderAvatar();
+      api('settings', { method: 'PUT', body: JSON.stringify(state.settings) }).catch(e => console.error(e));
+    };
+    fr.readAsDataURL(f);
+  };
+  input.click();
+});
+
+// ---------- Инструменты полотна: привязка -------------
+if (typeof window.toolbarInit === 'undefined') {
+  document.querySelectorAll('.tb-btn').forEach(btn => {
+    btn.addEventListener('click', () => toolbarCmd(btn.dataset.cmd));
+  });
+}
+
+// ---------- ESC закрывает модалки ----------
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    $('#addModal').classList.add('hidden');
+    $('#detailModal').classList.add('hidden');
+    $('#categoryPicker').classList.add('hidden');
+  }
+});
+
+// ---------- main ----------
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+}
+function hexA(hex, a) {
+  const h = String(hex).replace('#', '');
+  const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+  if (isNaN(r) || isNaN(g) || isNaN(b)) return hex;
+  return `rgba(${r},${g},${b},${a})`;
+}
+
+(async function main() {
+  try {
+    await loadAll();
+  } catch (e) {
+    console.error('load failed', e);
+    alert('Не удалось загрузить данные. Убедитесь, что сервер goldtrack запущен.');
+  }
+  renderAvatar();
+  renderCategoryUI();
+  initCanvas();
+  renderNodes(); renderEdges();
+  // демо-наполнение при первом запуске
+  selectedYear = new Date().getFullYear();
+  // показать канвас
+  showView('canvas');
+})();

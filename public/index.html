@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>goldtrack — декомпозиция и прогресс</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="topbar">
+  <div class="brand">
+    <span class="logo-dot"></span>
+    <span class="brand-name">goldtrack</span>
+  </div>
+  <div class="top-right">
+    <span id="boardTitle" class="board-title hidden"></span>
+    <button id="avatarBtn" class="avatar-btn" title="Профиль и прогресс"></button>
+  </div>
+</header>
+
+<main id="app">
+  <!-- Рабочий стол декомпозиции -->
+  <section id="canvasView" class="view">
+    <canvas id="bgCanvas"></canvas>
+    <div id="world">
+      <div id="blocksLayer"></div>
+      <svg id="svgEdges"></svg>
+      <div id="selBox"></div>
+    </div>
+    <div id="zoomHint">Колесо — масштаб · Пробел — панорамирование · Delete — удалить</div>
+    <div id="edgeTemp"></div>
+  </section>
+
+  <!-- Профиль -->
+  <section id="profileView" class="view hidden">
+    <div class="profile-shell">
+      <aside class="profile-left">
+        <img id="profileAvatar" class="profile-avatar" alt="Аватар">
+        <h1 id="profileName">Gold Tracker</h1>
+        <div class="stats">
+          <div class="stat"><span id="statDays">0</span><label>активных дней</label></div>
+          <div class="stat"><span id="statStreak">0</span><label>макс. серия</label></div>
+        </div>
+        <button id="addProgressBtn" class="green-btn">+ Добавить прогресс</button>
+        <button id="backBtn" class="ghost-btn">← К декомпозиции</button>
+      </aside>
+
+      <div class="profile-main">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title" id="cardTitle">Прогресс за год</div>
+              <div class="card-sub" id="yearRange">—</div>
+            </div>
+            <select id="yearSelect" class="select"></select>
+          </div>
+          <div class="stats-mini">
+            <div><span id="totalActiveDays">0</span> активных дней всего</div>
+            <div><span id="totalActivities">0</span> записей</div>
+          </div>
+          <div id="heatmap" class="heatmap"></div>
+          <div id="legend" class="legend"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Недавняя активность</div>
+          </div>
+          <div id="recentList" class="recent-list"></div>
+          <div id="recentEmpty" class="empty hidden">Пока нет записей. Добавьте первый прогресс!</div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Инструменты полотна -->
+<div id="tools" class="tools">
+  <button id="toolAdd" class="tool" title="Добавить блок (N)">＋</button>
+  <button id="toolConnect" class="tool" title="Соединить (C)">↵</button>
+  <button id="toolDelete" class="tool" title="Удалить (Del)">🗑</button>
+</div>
+<div id="categoryPicker" class="picker hidden"></div>
+
+<!-- Модалка деталей записи -->
+<div id="detailModal" class="modal hidden">
+  <div class="modal-back" data-close="detail"></div>
+  <div class="modal-card detail-card">
+    <div class="modal-close" data-close="detail">×</div>
+    <div class="detail-chip" id="detailChip"></div>
+    <div class="detail-date" id="detailDate"></div>
+    <div class="detail-body" id="detailBody"></div>
+  </div>
+</div>
+
+<!-- Модалка добавления прогресса -->
+<div id="addModal" class="modal hidden">
+  <div class="modal-back" data-close="add"></div>
+  <div class="modal-card">
+    <div class="modal-close" data-close="add">×</div>
+    <h2>Новый прогресс</h2>
+    <label class="field-label">Категория</label>
+    <div id="catSelect" class="cat-select"></div>
+    <label class="field-label">Описание</label>
+    <div class="toolbar">
+      <button type="button" class="tb-btn" data-cmd="bold" title="Жирный"><b>B</b></button>
+      <button type="button" class="tb-btn" data-cmd="italic" title="Курсив"><i>I</i></button>
+      <button type="button" class="tb-btn" data-cmd="link" title="Ссылка">🔗</button>
+      <button type="button" class="tb-btn" data-cmd="image" title="Вставить картинку (Ctrl+V)">🖼</button>
+      <span class="tb-hint">Можно вставлять изображения через Ctrl+V</span>
+    </div>
+    <div class="editor" id="editor" contenteditable="true" placeholder="Что было изучено / сделано?"></div>
+    <div class="modal-actions">
+      <button id="cancelAdd" class="ghost-btn" data-close="add">Отмена</button>
+      <button id="confirmAdd" class="green-btn">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
